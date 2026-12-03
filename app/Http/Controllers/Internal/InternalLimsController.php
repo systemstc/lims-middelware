@@ -1,0 +1,277 @@
+<?php
+
+namespace App\Http\Controllers\Internal;
+
+use App\Http\Controllers\Controller;
+use App\Models\SwiftBeItem;
+use App\Models\SwiftQuery;
+use App\Models\SwiftReleaseOrder;
+use App\Models\SwiftPayment;
+use App\Models\SwiftInvoice;
+use App\Jobs\TransmitArnJob;
+use App\Jobs\TransmitRloJob;
+use App\Services\Swift\SwiftQueryClient;
+use App\Services\Swift\SwiftPaymentClient;
+use App\Services\Swift\SwiftInvoiceClient;
+use App\Services\Lims\LimsIntegrationService;
+use App\Services\Storage\DocumentOffloadService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+
+class InternalLimsController extends Controller
+{
+    protected LimsIntegrationService $limsService;
+    protected SwiftQueryClient $queryClient;
+    protected SwiftPaymentClient $paymentClient;
+    protected SwiftInvoiceClient $invoiceClient;
+    protected DocumentOffloadService $storageService;
+
+    public function __construct(
+        LimsIntegrationService $limsService,
+        SwiftQueryClient $queryClient,
+        SwiftPaymentClient $paymentClient,
+        SwiftInvoiceClient $invoiceClient,
+        DocumentOffloadService $storageService
+    ) {
+        $this->limsService = $limsService;
+        $this->queryClient = $queryClient;
+        $this->paymentClient = $paymentClient;
+        $this->invoiceClient = $invoiceClient;
+        $this->storageService = $storageService;
+    }
+
+    /**
+     * Triggered by LIMS: Generate ARN for BE item and push to SWIFT (API 2.8).
+     */
+    public function generateAndPushArn(Request $request): JsonResponse
+    {
+        $itemId = $request->input('be_item_id');
+        $item = SwiftBeItem::findOrFail($itemId);
+
+        $arn = $this->limsService->generateArnForItem($item);
+
+        $payload = [[
+            'arn'       => $arn,
+            'uniqueId'  => $item->header->unique_id ?? '',
+            'boeNo'     => $item->boe_no,
+            'boeDate'   => $item->boe_date ? $item->boe_date->format('Y-m-d') : '',
+            'invoiceNo' => $item->invoice_sr_no,
+            'itemNo'    => $item->item_no,
+            'siteId'    => $item->site_id,
+            'cthNo'     => $item->cth_no ?? '',
+        ]];
+
+        dispatch(new TransmitArnJob('arn_' . date('YmdHis'), date('Y-m-d'), $payload, 'F'));
+
+        return response()->json([
+            'status'  => 'success',
+            'arn'     => $arn,
+            'message' => 'ARN generated and queued for push to SWIFT',
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS: PGA officer raises clarification query -> Pushes to SWIFT (API 2.11).
+     */
+    public function raiseQuery(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'arn'               => 'required|string',
+            'query_description' => 'required|string',
+            'officer_id'        => 'required|string',
+            'officer_name'      => 'required|string',
+        ]);
+
+        $item = SwiftBeItem::where('arn', $validated['arn'])->firstOrFail();
+        $queryIdentifier = 'QI' . date('Ymd') . rand(1000, 9999);
+        $requestId = 'qry_' . date('YmdHis');
+
+        $query = SwiftQuery::create([
+            'request_id'         => $requestId,
+            'query_identifier'   => $queryIdentifier,
+            'arn'                => $item->arn,
+            'boe_no'             => $item->boe_no,
+            'boeDate'            => $item->boe_date,
+            'custom_site'        => $item->site_id,
+            'invoice_sr_number'  => $item->invoice_sr_no,
+            'cth_code'           => $item->cth_no,
+            'item_number'        => $item->item_no,
+            'query_description'  => $validated['query_description'],
+            'officer_id'         => $validated['officer_id'],
+            'officer_name'       => $validated['officer_name'],
+            'status'             => 'PENDING_REPLY',
+            'pushed_to_swift_at' => now(),
+        ]);
+
+        $queryPayload = [[
+            'boeNo'            => (int) $item->boe_no,
+            'boeDate'          => $item->boe_date ? $item->boe_date->format('d-M-Y') : '',
+            'customSite'       => $item->site_id,
+            'invoiceSrNumber'  => $item->invoice_sr_no,
+            'cthCode'          => $item->cth_no ?? '',
+            'itemNumber'       => $item->item_no,
+            'arn'              => $item->arn,
+            'queryDescription' => $validated['query_description'],
+            'queryIdentifier'  => $queryIdentifier,
+            'officerId'        => $validated['officer_id'],
+            'officerName'      => $validated['officer_name'],
+        ]];
+
+        $response = $this->queryClient->pushQueries($requestId, date('Y-m-d'), $queryPayload);
+
+        return response()->json([
+            'status'           => 'success',
+            'query_identifier' => $queryIdentifier,
+            'swift_response'   => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS: Lab completes testing and approves NOC -> Pushes RLO to SWIFT (API 2.13).
+     */
+    public function releaseNoc(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'arn'                         => 'required|string',
+            'test_report_no'              => 'required|string',
+            'release_order_date'          => 'required|date',
+            'customer_name'               => 'nullable|string',
+            'test_parameters'             => 'required|array', // [{testParameterName: "...", testParameterValue: "..."}]
+            'document_base64'             => 'nullable|string',
+        ]);
+
+        $item = SwiftBeItem::where('arn', $validated['arn'])->firstOrFail();
+        $requestId = 'rlo_' . date('YmdHis');
+
+        $docPath = null;
+        if (!empty($validated['document_base64'])) {
+            $stored = $this->storageService->storeBase64Document(
+                $validated['document_base64'],
+                'NOC_' . $item->arn,
+                'noc_test_report'
+            );
+            $docPath = $stored['file_path'];
+        }
+
+        $rlo = SwiftReleaseOrder::updateOrCreate(
+            ['arn' => $item->arn],
+            [
+                'request_id'                  => $requestId,
+                'ices_unique_id'              => $item->header->unique_id ?? '',
+                'pga_code'                    => 'TC',
+                'custom_site'                 => $item->site_id,
+                'boe_no'                      => $item->boe_no,
+                'boe_date'                    => $item->boe_date,
+                'invoice_sr_number'           => $item->invoice_sr_no,
+                'item_number'                 => $item->item_no,
+                'test_report_no'              => $validated['test_report_no'],
+                'release_order_date'          => $validated['release_order_date'],
+                'customer_name'               => $validated['customer_name'] ?? '',
+                'test_parameters'             => $validated['test_parameters'],
+                'document_path'               => $docPath,
+                'status'                      => 'TRANSMITTED',
+                'transmitted_at'              => now(),
+            ]
+        );
+
+        $item->update(['status' => 'NOC_ISSUED']);
+
+        // Queue RLO dispatch to SWIFT
+        $payload = [[
+            'arn'                      => $rlo->arn,
+            'icesUniqueId'             => $rlo->ices_unique_id ?? '',
+            'pgaCode'                  => 'TC',
+            'customSite'               => $rlo->custom_site,
+            'boeNo'                    => $rlo->boe_no,
+            'boeDate'                  => $rlo->boe_date ? $rlo->boe_date->format('Y-m-d') : '',
+            'invoiceSrNumber'          => $rlo->invoice_sr_number,
+            'itemNumber'               => (string) $rlo->item_number,
+            'testReportNo'             => $rlo->test_report_no,
+            'releaseOrderDate'         => $rlo->release_order_date ? $rlo->release_order_date->format('Y-m-d') : '',
+            'customerName'             => $rlo->customer_name ?? '',
+            'documentType'             => 'NOC test report',
+            'document'                 => $validated['document_base64'] ?? null,
+            'testParameters'           => $rlo->test_parameters,
+        ]];
+
+        dispatch(new TransmitRloJob($requestId, date('Y-m-d'), $payload, 'F'));
+
+        return response()->json([
+            'status'  => 'success',
+            'message' => 'RLO / NOC dispatched to SWIFT queue',
+            'arn'     => $item->arn,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS: Push payment amount and payment link to SWIFT dashboard (API 2.17).
+     */
+    public function requestPayment(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'arn'          => 'required|string',
+            'amount'       => 'required|numeric',
+            'payment_link' => 'required|url',
+        ]);
+
+        SwiftPayment::updateOrCreate(
+            ['arn' => $validated['arn']],
+            [
+                'amount'         => $validated['amount'],
+                'payment_link'   => $validated['payment_link'],
+                'payment_status' => 'INITIATED',
+            ]
+        );
+
+        $response = $this->paymentClient->pushPaymentDetails(
+            $validated['arn'],
+            $validated['amount'],
+            $validated['payment_link']
+        );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS: Push invoice PDF to SWIFT (API 2.22).
+     */
+    public function sendInvoice(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'arn'             => 'required|string',
+            'transaction_id'  => 'required|string',
+            'document_base64' => 'required|string',
+            'invoice_no'      => 'nullable|string',
+        ]);
+
+        $stored = $this->storageService->storeBase64Document(
+            $validated['document_base64'],
+            'INV_' . $validated['arn'],
+            'fee_invoice'
+        );
+
+        SwiftInvoice::create([
+            'arn'            => $validated['arn'],
+            'transaction_id' => $validated['transaction_id'],
+            'invoice_no'     => $validated['invoice_no'] ?? null,
+            'document_path'  => $stored['file_path'],
+            'status'         => 'PUSHED',
+            'pushed_at'      => now(),
+        ]);
+
+        $response = $this->invoiceClient->pushInvoice(
+            $validated['arn'],
+            $validated['transaction_id'],
+            $validated['document_base64']
+        );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+}
