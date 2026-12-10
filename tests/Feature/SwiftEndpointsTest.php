@@ -101,12 +101,17 @@ class SwiftEndpointsTest extends TestCase
         ]);
 
         $response->assertStatus(200)
-            ->assertJson([
-                'statusCode'    => 1,
-                'statusMessage' => 'Success',
+            ->assertExactJson([
+                'statusCode'        => '200',
+                'message'           => 'Data updated successfully.',
+                'requestId'         => 'Be_202501240001',
+                'numberOfBeRecords' => 1,
+                'successBOE'        => '2334453',
+                'failureBOE'        => '',
             ]);
 
-        Queue::assertPushed(ProcessBeIngestionJob::class);
+        $this->assertSame('200', $response->json('statusCode'));
+        Queue::assertPushed(\App\Jobs\TransmitArnJob::class);
     }
 
     /**
@@ -195,7 +200,7 @@ class SwiftEndpointsTest extends TestCase
 
         $response->assertStatus(412)
             ->assertJson([
-                'statusCode' => 0,
+                'statusCode' => '412',
             ]);
     }
 
@@ -430,5 +435,95 @@ class SwiftEndpointsTest extends TestCase
         $job3 = new \App\Jobs\TransmitArnJob('REQ_OK', '2026-12-10', $arnItems, 'R');
         $job3->handle(app(\App\Services\Swift\SwiftArnClient::class));
         $this->assertEquals('ARN_PUSHED', $item->fresh()->status);
+    }
+
+    /**
+     * Test API 2.2: Missing or invalid beDetails returns 422.
+     */
+    public function test_be_push_rejects_invalid_or_missing_be_details(): void
+    {
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_INVALID_BE',
+            'beDetails' => [],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJson([
+                'statusCode' => '422',
+                'requestId'  => 'REQ_INVALID_BE',
+            ]);
+    }
+
+    /**
+     * Test API 2.2: Partial success reports truthful successBOE and failureBOE.
+     */
+    public function test_be_push_partial_success_reports_truthful_success_and_failure_boe(): void
+    {
+        Queue::fake();
+
+        $this->partialMock(\App\Services\Lims\LimsIntegrationService::class, function ($mock) {
+            $mock->shouldReceive('syncBeToLims')
+                ->twice()
+                ->andReturnUsing(function ($header) {
+                    if ($header->boe_no === 'BOE_FAIL_102') {
+                        throw new \RuntimeException('Simulated LIMS sync failure');
+                    }
+                });
+        });
+
+        $payload = [
+            'requestId' => 'REQ_PARTIAL_01',
+            'beCount'   => 2,
+            'beDetails' => [
+                [
+                    'boeNo'    => 'BOE_OK_101',
+                    'boeDate'  => '2026-12-10',
+                    'siteId'   => 'INDEL4',
+                    'uniqueId' => 'UNQ_OK_101',
+                    'items'    => [
+                        [
+                            'itemNo'      => 1,
+                            'invoiceSrNo' => '1',
+                            'cthNo'       => '09041110',
+                        ],
+                    ],
+                ],
+                [
+                    // Null uniqueId triggers NOT NULL constraint failure in DB
+                    'boeNo'    => 'BOE_FAIL_102',
+                    'boeDate'  => null,
+                    'siteId'   => 'INDEL4',
+                    'uniqueId' => null,
+                    'items'    => [
+                        [
+                            'itemNo'      => 1,
+                            'invoiceSrNo' => '1',
+                            'cthNo'       => '09041110',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $response = $this->postJson('/api/v1/pga/be-push', $payload, [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)
+            ->assertExactJson([
+                'statusCode'        => '200',
+                'message'           => 'Data updated successfully.',
+                'requestId'         => 'REQ_PARTIAL_01',
+                'numberOfBeRecords' => 2,
+                'successBOE'        => 'BOE_OK_101',
+                'failureBOE'        => 'BOE_FAIL_102',
+            ]);
+
+        $this->assertSame('200', $response->json('statusCode'));
+        Queue::assertPushed(\App\Jobs\TransmitArnJob::class);
     }
 }
