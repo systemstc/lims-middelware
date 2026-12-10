@@ -19,8 +19,8 @@ class BeIngestionController extends Controller
         Log::info("API 2.2 - Inbound BE Push received from SWIFT");
 
         $requestId = $request->input('requestId') ?? $request->input('Request Id');
-        $beCount = (int) ($request->input('beCount') ?? $request->input('Number of BE count') ?? 1);
-        $beDetails = $request->input('beDetails') ?? $request->input('Array of BE details') ?? $request->all();
+        $beCount = (int) ($request->input('payloadCount') ?? $request->input('beCount') ?? $request->input('Number of BE count') ?? 1);
+        $beDetails = $request->input('allBeData') ?? $request->input('beDetails') ?? $request->input('Array of BE details') ?? $request->all();
 
         if (empty($requestId)) {
             return response()->json([

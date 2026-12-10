@@ -32,8 +32,8 @@ class ProcessBeIngestionJob implements ShouldQueue
     {
         Log::info("ProcessBeIngestionJob: Processing Request {$this->requestId} with {$this->beCount} BE records");
 
-        $records = isset($this->beDetails['beDetails']) ? $this->beDetails['beDetails'] : $this->beDetails;
-        if (!is_array($records) || isset($records['boeNo'])) {
+        $records = $this->beDetails['allBeData'] ?? $this->beDetails['beDetails'] ?? $this->beDetails;
+        if (!is_array($records) || isset($records['boeNo']) || isset($records['beMast'])) {
             $records = [$records];
         }
 
@@ -42,14 +42,22 @@ class ProcessBeIngestionJob implements ShouldQueue
         foreach ($records as $be) {
             if (!is_array($be)) continue;
 
-            $boeNo = $be['boeNo'] ?? $be['beNo'] ?? null;
-            $boeDate = $be['boeDate'] ?? $be['beDate'] ?? date('Y-m-d');
-            $siteId = $be['siteId'] ?? $be['customSite'] ?? config('swift.default_site_id', 'INMAA1');
-            $uniqueId = $be['uniqueId'] ?? null;
+            // Support official ICEGATE nested structure (beMast[0], beItem) as well as flat structure
+            $mast = isset($be['beMast'][0]) && is_array($be['beMast'][0]) ? $be['beMast'][0] : $be;
+
+            $boeNo = $mast['boeNo'] ?? $mast['beNo'] ?? null;
+            $rawBoeDate = $mast['boeDate'] ?? $mast['beDate'] ?? date('Y-m-d');
+            if (preg_match('/^(\d{2})(\d{2})(\d{4})$/', (string) $rawBoeDate, $m)) {
+                $boeDate = "{$m[3]}-{$m[2]}-{$m[1]}";
+            } else {
+                $boeDate = date('Y-m-d', strtotime((string) $rawBoeDate));
+            }
+            $siteId = $mast['siteId'] ?? $mast['customSite'] ?? $mast['chaCode'] ?? config('swift.default_site_id', 'INMAA1');
+            $uniqueId = $mast['uniqueId'] ?? null;
 
             if (!$boeNo) continue;
 
-            DB::transaction(function () use ($boeNo, $boeDate, $siteId, $uniqueId, $be, $limsService, &$generatedArns) {
+            DB::transaction(function () use ($boeNo, $boeDate, $siteId, $uniqueId, $be, $mast, $limsService, &$generatedArns) {
                 $header = SwiftBeHeader::updateOrCreate(
                     [
                         'boe_no'   => (string) $boeNo,
@@ -65,19 +73,19 @@ class ProcessBeIngestionJob implements ShouldQueue
                     ]
                 );
 
-                // Process child items
-                $items = $be['items'] ?? $be['itemDetails'] ?? [
+                // Process child items (beItem for ICEGATE format, or items/itemDetails)
+                $items = $be['beItem'] ?? $be['items'] ?? $be['itemDetails'] ?? [
                     [
                         'itemNo'       => 1,
                         'invoiceSrNo'  => '1',
-                        'cthNo'        => $be['cthNo'] ?? null,
+                        'cthNo'        => $mast['cthNo'] ?? $mast['cth'] ?? null,
                     ]
                 ];
 
                 foreach ($items as $itemData) {
                     $itemNo = (int) ($itemData['itemNo'] ?? $itemData['itemNumber'] ?? 1);
                     $invSr = (string) ($itemData['invoiceSrNo'] ?? $itemData['invoiceSrNumber'] ?? '1');
-                    $cth = $itemData['cthNo'] ?? $itemData['cthCode'] ?? null;
+                    $cth = $itemData['cthNo'] ?? $itemData['cthCode'] ?? $itemData['cth'] ?? null;
 
                     $item = SwiftBeItem::updateOrCreate(
                         [
