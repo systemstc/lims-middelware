@@ -18,6 +18,13 @@ class SwiftEndpointsTest extends TestCase
     protected string $validBearer = 'swift_pga_secure_inbound_token_2026';
     protected string $validClientId = 'ICEGATE_CBIC_SWIFT_TC';
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->validBearer = config('swift.inbound.bearer_token', 'swift_pga_secure_inbound_token_2026');
+        $this->validClientId = config('swift.inbound.client_id', 'ICEGATE_CBIC_SWIFT_TC');
+    }
+
     /**
      * Test health check endpoint without authentication.
      */
@@ -172,5 +179,256 @@ class SwiftEndpointsTest extends TestCase
             'transaction_id' => 'TXN_987654321',
             'payment_status' => 'SUCCESS',
         ]);
+    }
+
+    /**
+     * Test API 2.2: Missing requestId returns 412.
+     */
+    public function test_be_push_rejects_missing_request_id(): void
+    {
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'beDetails' => [],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(412)
+            ->assertJson([
+                'statusCode' => 0,
+            ]);
+    }
+
+    /**
+     * Test API 2.9: ARN reconciliation filters by transmissionDate and boeNo and protects unrelated records.
+     */
+    public function test_arn_reconcile_filters_by_date_and_protects_unrelated_records(): void
+    {
+        $header1 = SwiftBeHeader::create([
+            'request_id' => 'req_1',
+            'unique_id'  => 'UNQ_2026326',
+            'boe_no'     => '2026326',
+            'boe_date'   => '2026-12-03',
+            'site_id'    => 'INDEL4',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        SwiftBeItem::create([
+            'be_header_id'  => $header1->id,
+            'boe_no'        => '2026326',
+            'boe_date'      => '2026-12-03',
+            'site_id'       => 'INDEL4',
+            'invoice_sr_no' => '1',
+            'item_no'       => 1,
+            'cth_no'        => '09041110',
+            'arn'           => 'TC2026INDEL42026326I001V1',
+            'arn_flag'      => 'F',
+            'status'        => 'ARN_PUSHED',
+            'arn_pushed_at' => '2026-12-10 11:04:03',
+        ]);
+
+        $header2 = SwiftBeHeader::create([
+            'request_id' => 'req_2',
+            'unique_id'  => 'UNQ_9999999',
+            'boe_no'     => '9999999',
+            'boe_date'   => '2026-12-01',
+            'site_id'    => 'INMAA1',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        SwiftBeItem::create([
+            'be_header_id'  => $header2->id,
+            'boe_no'        => '9999999',
+            'boe_date'      => '2026-12-01',
+            'site_id'       => 'INMAA1',
+            'invoice_sr_no' => '1',
+            'item_no'       => 1,
+            'cth_no'        => '52081190',
+            'arn'           => 'TC2026INMAA19999999I001V1',
+            'arn_flag'      => 'F',
+            'status'        => 'ARN_PUSHED',
+            'arn_pushed_at' => '2026-12-01 10:00:00',
+        ]);
+
+        $response = $this->postJson('/api/v1/pga/arn-reconcile', [
+            'requestId'        => 'RECON_001',
+            'transmissionDate' => '2026-12-10',
+            'boeNo'            => '2026326',
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'requestId'    => 'RECON_001',
+                'payloadCount' => '1',
+                'flag'         => 'R',
+            ])
+            ->assertJsonFragment(['arn' => 'TC2026INDEL42026326I001V1'])
+            ->assertJsonMissing(['arn' => 'TC2026INMAA19999999I001V1']);
+    }
+
+    /**
+     * Test API 2.9: Empty result when no filter criteria or no matching records.
+     */
+    public function test_arn_reconcile_returns_empty_when_no_filter_or_no_match(): void
+    {
+        $response = $this->postJson('/api/v1/pga/arn-reconcile', [
+            'requestId' => 'RECON_EMPTY',
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)
+            ->assertJson([
+                'requestId'        => 'RECON_EMPTY',
+                'payloadCount'     => '0',
+                'arnRequestBeItem' => [],
+            ]);
+    }
+
+    /**
+     * Test API 2.10: Valid re-push request, duplicate protection, invalid payload, and unknown ARN.
+     */
+    public function test_arn_repush_validation_duplicate_and_unknown_arn(): void
+    {
+        Queue::fake();
+
+        $header = SwiftBeHeader::create([
+            'request_id' => 'req_repush',
+            'unique_id'  => 'UNQ_2026326',
+            'boe_no'     => '2026326',
+            'boe_date'   => '2026-12-03',
+            'site_id'    => 'INDEL4',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        SwiftBeItem::create([
+            'be_header_id'  => $header->id,
+            'boe_no'        => '2026326',
+            'boe_date'      => '2026-12-03',
+            'site_id'       => 'INDEL4',
+            'invoice_sr_no' => '1',
+            'item_no'       => 1,
+            'cth_no'        => '09041110',
+            'arn'           => 'TC2026INDEL42026326I001V1',
+            'arn_flag'      => 'F',
+            'status'        => 'ARN_PUSHED',
+        ]);
+
+        // 1. Invalid payload
+        $this->postJson('/api/v1/pga/arn-repush', [
+            'requestId' => 'REPUSH_BAD',
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ])->assertStatus(422);
+
+        // 2. Unknown ARN
+        $this->postJson('/api/v1/pga/arn-repush', [
+            'requestId'        => 'REPUSH_UNKNOWN',
+            'arnRequestBeItem' => [['arn' => 'UNKNOWN_ARN_999']],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ])->assertStatus(404);
+
+        // 3. Valid re-push
+        $this->postJson('/api/v1/pga/arn-repush', [
+            'requestId'        => 'REPUSH_OK_001',
+            'arnRequestBeItem' => [['arn' => 'TC2026INDEL42026326I001V1']],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ])->assertStatus(200)->assertJson(['statusCode' => '1']);
+
+        Queue::assertPushed(\App\Jobs\TransmitArnJob::class, 1);
+
+        // 4. Duplicate requestId does not dispatch a second job
+        $this->postJson('/api/v1/pga/arn-repush', [
+            'requestId'        => 'REPUSH_OK_001',
+            'arnRequestBeItem' => [['arn' => 'TC2026INDEL42026326I001V1']],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ])->assertStatus(200);
+
+        Queue::assertPushed(\App\Jobs\TransmitArnJob::class, 1);
+    }
+
+    /**
+     * Test API 2.8: TransmitArnJob handles HTTP 200 success, HTTP 200 business rejection, and HTTP 500 failure.
+     */
+    public function test_transmit_arn_job_handles_success_business_rejection_and_http_error(): void
+    {
+        $header = SwiftBeHeader::create([
+            'request_id' => 'req_job',
+            'unique_id'  => 'UNQ_JOB',
+            'boe_no'     => '2026326',
+            'boe_date'   => '2026-12-03',
+            'site_id'    => 'INDEL4',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        $item = SwiftBeItem::create([
+            'be_header_id'  => $header->id,
+            'boe_no'        => '2026326',
+            'boe_date'      => '2026-12-03',
+            'site_id'       => 'INDEL4',
+            'invoice_sr_no' => '1',
+            'item_no'       => 1,
+            'cth_no'        => '09041110',
+            'arn'           => 'TC2026INDEL42026326I001V1',
+            'arn_flag'      => 'F',
+            'status'        => 'ARN_GENERATED',
+        ]);
+
+        $arnItems = [[
+            'arn'       => $item->arn,
+            'uniqueId'  => 'UNQ_JOB',
+            'boeNo'     => '2026326',
+            'boeDate'   => '2026-12-03',
+            'invoiceNo' => '1',
+            'itemNo'    => 1,
+            'siteId'    => 'INDEL4',
+            'cthNo'     => '09041110',
+        ]];
+
+        // 1. Business-level rejection despite HTTP 200, 2. HTTP 500 failure, 3. HTTP 200 acceptance
+        \Illuminate\Support\Facades\Http::fake([
+            '*/token' => \Illuminate\Support\Facades\Http::response(['access_token' => 'fake_tok'], 200),
+            '*/be-arn-request' => \Illuminate\Support\Facades\Http::sequence()
+                ->push(['statusCode' => 0, 'statusMessage' => 'Invalid ARN'], 200)
+                ->push('Server Error', 500)
+                ->push(['statusCode' => 1, 'statusMessage' => 'Success'], 200),
+        ]);
+
+        $job = new \App\Jobs\TransmitArnJob('REQ_REJECT', '2026-12-10', $arnItems, 'R');
+        try {
+            $job->handle(app(\App\Services\Swift\SwiftArnClient::class));
+            $this->fail('Expected exception on business-level rejection');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString('rejected', $e->getMessage());
+        }
+        $this->assertEquals('ARN_GENERATED', $item->fresh()->status);
+
+        $job2 = new \App\Jobs\TransmitArnJob('REQ_500', '2026-12-10', $arnItems, 'R');
+        try {
+            $job2->handle(app(\App\Services\Swift\SwiftArnClient::class));
+            $this->fail('Expected exception on HTTP 500');
+        } catch (\Exception $e) {
+            $this->assertStringContainsString('500', $e->getMessage());
+        }
+        $this->assertEquals('ARN_GENERATED', $item->fresh()->status);
+
+        $job3 = new \App\Jobs\TransmitArnJob('REQ_OK', '2026-12-10', $arnItems, 'R');
+        $job3->handle(app(\App\Services\Swift\SwiftArnClient::class));
+        $this->assertEquals('ARN_PUSHED', $item->fresh()->status);
     }
 }
