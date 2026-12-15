@@ -1,0 +1,110 @@
+{
+	"info": {
+		"name": "SWIFT LIMS Integration API 2.2+",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "1. First-Time BE Ingestion (200)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer {{bearer_token}}" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"requestId\": \"{{request_id}}\",\n    \"beCount\": 1,\n    \"beDetails\": [\n        {\n            \"boeNo\": \"{{boe_no}}\",\n            \"boeDate\": \"{{boe_date}}\",\n            \"siteId\": \"INMAA1\",\n            \"uniqueId\": \"UNQ_{{boe_no}}\",\n            \"importerName\": \"ABC Textiles Pvt Ltd\",\n            \"importerIec\": \"0588001234\",\n            \"chaName\": \"Global Customs Brokers\",\n            \"goodsDescription\": \"100% Woven Cotton Fabric\",\n            \"cthNo\": \"52081190\",\n            \"items\": [\n                { \"itemNo\": 1, \"invoiceSrNo\": \"1\", \"cthNo\": \"52081190\" }\n            ]\n        }\n    ]\n}"
+				},
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "2. Duplicate Request / Idempotency (200)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer {{bearer_token}}" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"requestId\": \"{{request_id}}\",\n    \"beCount\": 1,\n    \"beDetails\": [\n        {\n            \"boeNo\": \"{{boe_no}}\",\n            \"boeDate\": \"{{boe_date}}\",\n            \"siteId\": \"INMAA1\",\n            \"uniqueId\": \"UNQ_{{boe_no}}\",\n            \"items\": [\n                { \"itemNo\": 1, \"invoiceSrNo\": \"1\", \"cthNo\": \"52081190\" }\n            ]\n        }\n    ]\n}"
+				},
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "3. Invalid Bearer Token (401)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer INVALID_TOKEN" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": { "mode": "raw", "raw": "{\"requestId\": \"{{request_id}}\", \"beDetails\": []}" },
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "4. Missing Bearer Token (401)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": { "mode": "raw", "raw": "{\"requestId\": \"{{request_id}}\", \"beDetails\": []}" },
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "5. Invalid Payload - Missing beDetails (422)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer {{bearer_token}}" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": { "mode": "raw", "raw": "{\"requestId\": \"{{request_id}}\", \"beDetails\": []}" },
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "6. Multiple BE Items & Records (200)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer {{bearer_token}}" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"requestId\": \"REQ_MULTI_20261210\",\n    \"beCount\": 2,\n    \"beDetails\": [\n        {\n            \"boeNo\": \"7788993\",\n            \"boeDate\": \"{{boe_date}}\",\n            \"siteId\": \"INMAA1\",\n            \"uniqueId\": \"UNQ_7788993\",\n            \"items\": [\n                { \"itemNo\": 1, \"invoiceSrNo\": \"1\", \"cthNo\": \"52081190\" },\n                { \"itemNo\": 2, \"invoiceSrNo\": \"1\", \"cthNo\": \"52081190\" }\n            ]\n        },\n        {\n            \"boeNo\": \"7788994\",\n            \"boeDate\": \"{{boe_date}}\",\n            \"siteId\": \"INDEL4\",\n            \"uniqueId\": \"UNQ_7788994\",\n            \"items\": [\n                { \"itemNo\": 1, \"invoiceSrNo\": \"1\", \"cthNo\": \"09041110\" }\n            ]\n        }\n    ]\n}"
+				},
+				"url": { "raw": "{{base_url}}/api/v1/pga/be-push", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "be-push"] }
+			}
+		},
+		{
+			"name": "7. ARN Reconciliation (API 2.9)",
+			"request": {
+				"method": "POST",
+				"header": [
+					{ "key": "Content-Type", "value": "application/json" },
+					{ "key": "Authorization", "value": "Bearer {{bearer_token}}" },
+					{ "key": "Client-ID", "value": "{{client_id}}" }
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"requestId\": \"arn_recon_{{request_id}}\",\n    \"transmissionDate\": \"{{boe_date}}\",\n    \"boeNo\": \"{{boe_no}}\"\n}"
+				},
+				"url": { "raw": "{{base_url}}/api/v1/pga/arn-reconcile", "host": ["{{base_url}}"], "path": ["api", "v1", "pga", "arn-reconcile"] }
+			}
+		}
+	]
+}

@@ -30,19 +30,27 @@ class QueryReplyController extends Controller
     {
         Log::info("API 2.12 - Inbound Query Reply received from SWIFT");
 
-        $replies = $request->all();
+        $raw = $request->all();
         $responseArray = [];
 
-        // Normalize if payload wrapped under an array or single object
-        if (!is_array($replies) || (isset($replies['queryIdentifier']))) {
-            $replies = [$replies];
+        // Support ICEGATE live wrapper ("allQueryData"), single object, or root array
+        if (isset($raw['allQueryData']) && is_array($raw['allQueryData'])) {
+            $replies = $raw['allQueryData'];
+        } elseif (isset($raw['pgaQueryIdentifier']) || isset($raw['queryIdentifier'])) {
+            $replies = [$raw];
+        } else {
+            $replies = is_array($raw) ? $raw : [];
         }
 
         foreach ($replies as $item) {
-            $queryIdentifier = $item['queryIdentifier'] ?? null;
+            if (!is_array($item)) {
+                continue;
+            }
+
+            $queryIdentifier = $item['pgaQueryIdentifier'] ?? $item['queryIdentifier'] ?? null;
             $arn = $item['arn'] ?? null;
             $responseDesc = $item['queryResponseDescription'] ?? '';
-            $docList = $item['documentDetails'] ?? [];
+            $docList = $item['allSuppDoc'] ?? $item['documentDetails'] ?? [];
 
             if (!$queryIdentifier) {
                 continue;

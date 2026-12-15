@@ -28,18 +28,26 @@ class LimsIntegrationService
      */
     public function generateArnForItem(SwiftBeItem $item): string
     {
+        if (!empty($item->arn)) {
+            return $item->arn;
+        }
+
         $year = date('Y', strtotime($item->boe_date));
         $site = preg_replace('/[^A-Za-z0-9]/', '', $item->site_id);
         $boeNo = preg_replace('/[^0-9]/', '', $item->boe_no);
         $itemNo = str_pad($item->item_no, 3, '0', STR_PAD_LEFT);
         $invSr = preg_replace('/[^A-Za-z0-9]/', '', $item->invoice_sr_no);
 
-        // Standard TC ARN structure: TC{YYYY}{SITE}{BOENO}I{ITEMNO}
+        // Standard TC ARN structure: TC{YYYY}{SITE}{BOENO}I{ITEMNO}V{INVSR}
         $arn = "TC{$year}{$site}{$boeNo}I{$itemNo}V{$invSr}";
+
+        if (SwiftBeItem::where('arn', $arn)->where('id', '!=', $item->id)->exists()) {
+            throw new \RuntimeException("ARN collision detected for {$arn}");
+        }
 
         $item->update([
             'arn'      => $arn,
-            'arn_flag' => 'F',
+            'arn_flag' => $item->arn_flag ?: 'F',
             'status'   => 'ARN_GENERATED',
         ]);
 
@@ -56,9 +64,27 @@ class LimsIntegrationService
             // Attempt direct DB sync if mysql_lims is configured
             if (config('database.connections.mysql_lims')) {
                 foreach ($header->items as $item) {
+                    if (!empty($item->lims_sample_id)) {
+                        continue;
+                    }
+
                     $arn = $item->arn ?: $this->generateArnForItem($item);
 
-                    // Insert or update sample booking in LIMS tr04_sample_registrations
+                    $existingSampleId = DB::connection('mysql_lims')
+                        ->table('tr04_sample_registrations')
+                        ->where('tr04_sample_source', 'CUSTOMS_SWIFT')
+                        ->where('tr04_remarks', 'like', "%SWIFT ARN: {$arn}%")
+                        ->value('id');
+
+                    if ($existingSampleId) {
+                        $item->update([
+                            'lims_sample_id' => $existingSampleId,
+                            'status'         => $item->status === 'ARN_PUSHED' ? 'ARN_PUSHED' : 'SYNCED_TO_LIMS',
+                        ]);
+                        continue;
+                    }
+
+                    // Insert sample booking in LIMS tr04_sample_registrations
                     $sampleId = DB::connection('mysql_lims')->table('tr04_sample_registrations')->insertGetId([
                         'tr04_sample_source' => 'CUSTOMS_SWIFT',
                         'tr04_sample_name'   => "BE {$item->boe_no} - Item {$item->item_no} (CTH: {$item->cth_no})",
@@ -70,7 +96,7 @@ class LimsIntegrationService
 
                     $item->update([
                         'lims_sample_id' => $sampleId,
-                        'status'         => 'SYNCED_TO_LIMS',
+                        'status'         => $item->status === 'ARN_PUSHED' ? 'ARN_PUSHED' : 'SYNCED_TO_LIMS',
                     ]);
                 }
                 return;

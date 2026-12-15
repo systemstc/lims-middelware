@@ -13,11 +13,22 @@ class SwiftQueryClient extends BaseSwiftClient
     public function pushQueries(string $requestId, string $transmissionDate, array $queries): array
     {
         $url = config('swift.endpoints.query_push');
+
+        $normalizedQueries = array_map(function (array $q): array {
+            if (!isset($q['pgaQueryIdentifier']) && isset($q['queryIdentifier'])) {
+                $q['pgaQueryIdentifier'] = $q['queryIdentifier'];
+            }
+            if (!empty($q['boeDate'])) {
+                $q['boeDate'] = date('Y-m-d', strtotime((string) $q['boeDate']));
+            }
+            return $q;
+        }, $queries);
+
         $payload = [
             'requestId'        => $requestId,
             'transmissionDate' => $transmissionDate,
-            'payloadCount'     => count($queries),
-            'queries'          => $queries,
+            'payloadCount'     => count($normalizedQueries),
+            'queries'          => $normalizedQueries,
         ];
 
         Log::info("Calling SWIFT API 2.11 (Query Push) for Request: {$requestId}, Count: " . count($queries));

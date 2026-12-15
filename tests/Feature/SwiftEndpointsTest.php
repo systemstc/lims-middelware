@@ -526,4 +526,335 @@ class SwiftEndpointsTest extends TestCase
         $this->assertSame('200', $response->json('statusCode'));
         Queue::assertPushed(\App\Jobs\TransmitArnJob::class);
     }
+
+    /**
+     * Test API 2.2: Duplicate delivery is idempotent and does not re-push ARN_PUSHED items.
+     */
+    public function test_be_push_duplicate_delivery_is_idempotent_and_skips_pushed_arns(): void
+    {
+        Queue::fake();
+
+        $header = SwiftBeHeader::create([
+            'request_id' => 'REQ_ORIG',
+            'unique_id'  => 'UNQ_DUP_1',
+            'boe_no'     => '880011',
+            'boe_date'   => '2026-12-10',
+            'site_id'    => 'INMAA1',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        SwiftBeItem::create([
+            'be_header_id'   => $header->id,
+            'boe_no'         => '880011',
+            'boe_date'       => '2026-12-10',
+            'site_id'        => 'INMAA1',
+            'item_no'        => 1,
+            'invoice_sr_no'  => '1',
+            'cth_no'         => '52081190',
+            'arn'            => 'TC2026INMAA1880011I001V1',
+            'arn_flag'       => 'F',
+            'status'         => 'ARN_PUSHED',
+            'lims_sample_id' => 999,
+        ]);
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_DUP_RETRY',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880011',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_DUP_1',
+                'items'    => [['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190']],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson([
+            'statusCode' => '200',
+            'successBOE' => '880011',
+            'failureBOE' => '',
+        ]);
+
+        Queue::assertNotPushed(\App\Jobs\TransmitArnJob::class);
+        $this->assertEquals('ARN_PUSHED', SwiftBeItem::where('boe_no', '880011')->first()->status);
+    }
+
+    /**
+     * Test API 2.2: Conflicting unique_id or boe_date for existing BOE is rejected.
+     */
+    public function test_be_push_rejects_conflicting_unique_id_and_boe_date(): void
+    {
+        Queue::fake();
+
+        SwiftBeHeader::create([
+            'request_id' => 'REQ_ORIG_2',
+            'unique_id'  => 'UNQ_ORIG_2',
+            'boe_no'     => '880022',
+            'boe_date'   => '2026-12-07',
+            'site_id'    => 'INMAA1',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        // Different unique_id
+        $res1 = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_CONF_UNQ',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880022',
+                'boeDate'  => '2026-12-07',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_DIFFERENT',
+                'items'    => [['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190']],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $res1->assertStatus(200)->assertJson(['successBOE' => '', 'failureBOE' => '880022']);
+
+        // Different boe_date
+        $res2 = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_CONF_DATE',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880022',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_ORIG_2',
+                'items'    => [['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190']],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $res2->assertStatus(200)->assertJson(['successBOE' => '', 'failureBOE' => '880022']);
+        $this->assertEquals('UNQ_ORIG_2', SwiftBeHeader::where('boe_no', '880022')->first()->unique_id);
+    }
+
+    /**
+     * Test API 2.2: Multiple items generate distinct ARNs in TC{YYYY}{SITE}{BOENO}I{ITEMNO}V{INVSR} format.
+     */
+    public function test_be_push_multiple_items_generate_distinct_arns(): void
+    {
+        Queue::fake();
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_MULTI_ITEMS',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880033',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INDEL4',
+                'uniqueId' => 'UNQ_880033',
+                'items'    => [
+                    ['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '09041110'],
+                    ['itemNo' => 2, 'invoiceSrNo' => '1', 'cthNo' => '09041110'],
+                ],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson(['successBOE' => '880033', 'failureBOE' => '']);
+
+        $arns = SwiftBeItem::where('boe_no', '880033')->orderBy('item_no')->pluck('arn')->toArray();
+        $this->assertEquals([
+            'TC2026INDEL4880033I001V1',
+            'TC2026INDEL4880033I002V1',
+        ], $arns);
+    }
+
+    /**
+     * Test API 2.2: Same BOE number and site in a different year is accepted (yearly BOE reset).
+     */
+    public function test_be_push_allows_same_boe_and_site_in_different_years(): void
+    {
+        Queue::fake();
+
+        $header2025 = SwiftBeHeader::create([
+            'request_id' => 'REQ_2025',
+            'unique_id'  => 'UNQ_2025_990',
+            'boe_no'     => '880044',
+            'boe_date'   => '2025-12-01',
+            'site_id'    => 'INMAA1',
+            'be_count'   => 1,
+            'status'     => 'PROCESSED',
+        ]);
+
+        SwiftBeItem::create([
+            'be_header_id'  => $header2025->id,
+            'boe_no'        => '880044',
+            'boe_date'      => '2025-12-01',
+            'site_id'       => 'INMAA1',
+            'item_no'       => 1,
+            'invoice_sr_no' => '1',
+            'cth_no'        => '52081190',
+            'arn'           => 'TC2025INMAA1880044I001V1',
+            'arn_flag'      => 'F',
+            'status'        => 'ARN_PUSHED',
+        ]);
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_2026',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880044',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_2026_990',
+                'items'    => [['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190']],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson(['successBOE' => '880044', 'failureBOE' => '']);
+
+        $arns = SwiftBeItem::where('boe_no', '880044')->orderBy('boe_date')->pluck('arn')->toArray();
+        $this->assertEquals([
+            'TC2025INMAA1880044I001V1',
+            'TC2026INMAA1880044I001V1',
+        ], $arns);
+    }
+
+    /**
+     * Test API 2.2: Empty beItem array is rejected per-BE without creating default items.
+     */
+    public function test_be_push_rejects_empty_be_item_array(): void
+    {
+        Queue::fake();
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_EMPTY_ITEMS',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880055',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_880055',
+                'beItem'   => [],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson(['successBOE' => '', 'failureBOE' => '880055']);
+        $this->assertEquals(0, SwiftBeItem::where('boe_no', '880055')->count());
+        Queue::assertNotPushed(\App\Jobs\TransmitArnJob::class);
+    }
+
+    /**
+     * Test API 2.2: Null, empty, or whitespace-only itemNo / invoiceSrNo are rejected.
+     */
+    public function test_be_push_rejects_empty_or_whitespace_item_no_and_invoice_sr_no(): void
+    {
+        Queue::fake();
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_BAD_ITEM_FIELDS',
+            'beCount'   => 2,
+            'beDetails' => [
+                [
+                    'boeNo'    => '880066',
+                    'boeDate'  => '2026-12-10',
+                    'siteId'   => 'INMAA1',
+                    'uniqueId' => 'UNQ_880066',
+                    'beItem'   => [['itemNo' => '', 'invoiceSrNo' => '1', 'cthNo' => '52081190']],
+                ],
+                [
+                    'boeNo'    => '880067',
+                    'boeDate'  => '2026-12-10',
+                    'siteId'   => 'INMAA1',
+                    'uniqueId' => 'UNQ_880067',
+                    'beItem'   => [['itemNo' => 1, 'invoiceSrNo' => '   ', 'cthNo' => '52081190']],
+                ],
+            ],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson([
+            'successBOE' => '',
+            'failureBOE' => '880066,880067',
+        ]);
+        $this->assertEquals(0, SwiftBeItem::whereIn('boe_no', ['880066', '880067'])->count());
+    }
+
+    /**
+     * Test API 2.2: Duplicate (itemNo, invoiceSrNo) within the same BE is rejected.
+     */
+    public function test_be_push_rejects_duplicate_items_within_same_be(): void
+    {
+        Queue::fake();
+
+        $response = $this->postJson('/api/v1/pga/be-push', [
+            'requestId' => 'REQ_DUP_ITEM_IN_BE',
+            'beCount'   => 1,
+            'beDetails' => [[
+                'boeNo'    => '880077',
+                'boeDate'  => '2026-12-10',
+                'siteId'   => 'INMAA1',
+                'uniqueId' => 'UNQ_880077',
+                'beItem'   => [
+                    ['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190'],
+                    ['itemNo' => 1, 'invoiceSrNo' => '1', 'cthNo' => '52081190'],
+                ],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)->assertJson(['successBOE' => '', 'failureBOE' => '880077']);
+        $this->assertEquals(0, SwiftBeItem::where('boe_no', '880077')->count());
+        Queue::assertNotPushed(\App\Jobs\TransmitArnJob::class);
+    }
+
+    /**
+     * Test API 2.12: Query Reply accepts ICEGATE allQueryData + pgaQueryIdentifier + allSuppDoc format.
+     */
+    public function test_query_reply_accepts_icegate_all_query_data_format(): void
+    {
+        $response = $this->postJson('/api/v1/pga/query-reply', [
+            'allQueryData' => [[
+                'boeNo'                    => '2026414',
+                'boeDate'                  => '2026-12-08',
+                'customSite'               => 'INDEL4',
+                'invoiceSrNumber'          => '1',
+                'cthCode'                  => '09041120',
+                'itemNumber'               => '1',
+                'arn'                      => 'TC2026INDEL42026414I001V1',
+                'pgaQueryIdentifier'       => 'QI1797315882',
+                'queryResponseDescription' => 'Test Reply with multiple documents',
+                'allSuppDoc'               => [[
+                    'irnNum'    => '2026121500000008',
+                    'documents' => base64_encode('PDF_DUMMY_CONTENT'),
+                ]],
+            ]],
+        ], [
+            'Authorization' => "Bearer {$this->validBearer}",
+            'Client ID'     => $this->validClientId,
+        ]);
+
+        $response->assertStatus(200)
+            ->assertExactJson([
+                ['queryId' => 'QI1797315882'],
+            ]);
+
+        $this->assertDatabaseHas('swift_query_replies', [
+            'query_identifier' => 'QI1797315882',
+            'arn'              => 'TC2026INDEL42026414I001V1',
+        ]);
+    }
 }

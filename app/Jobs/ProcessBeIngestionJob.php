@@ -82,68 +82,130 @@ class ProcessBeIngestionJob implements ShouldQueue
                 $siteId = $mast['siteId'] ?? $mast['customSite'] ?? $mast['chaCode'] ?? config('swift.default_site_id', 'INMAA1');
                 $uniqueId = $mast['uniqueId'] ?? null;
 
-                DB::transaction(function () use ($requestId, $beCount, $boeNo, $boeDate, $siteId, $uniqueId, $be, $mast, $limsService, &$generatedArns) {
-                    $header = SwiftBeHeader::updateOrCreate(
-                        [
-                            'boe_no'   => $boeNo,
-                            'boe_date' => $boeDate,
-                            'site_id'  => $siteId,
-                        ],
-                        [
+                $boeYear = date('Y', strtotime($boeDate));
+                $beGeneratedArns = [];
+
+                DB::transaction(function () use ($requestId, $beCount, $boeNo, $boeDate, $boeYear, $siteId, $uniqueId, $be, $mast, $limsService, &$beGeneratedArns) {
+                    $existingHeader = SwiftBeHeader::where('boe_no', $boeNo)
+                        ->where('site_id', $siteId)
+                        ->whereYear('boe_date', $boeYear)
+                        ->first();
+
+                    if ($existingHeader) {
+                        $existingDate = date('Y-m-d', strtotime((string) $existingHeader->boe_date));
+                        if ($existingDate !== $boeDate) {
+                            throw new \RuntimeException(
+                                "BOE identity conflict: BOE {$boeNo} at site {$siteId} already exists with boe_date {$existingDate}, received {$boeDate}"
+                            );
+                        }
+
+                        if (!empty($existingHeader->unique_id) && !empty($uniqueId) && $existingHeader->unique_id !== $uniqueId) {
+                            throw new \RuntimeException(
+                                "BOE unique_id conflict: BOE {$boeNo} already exists with unique_id {$existingHeader->unique_id}, received {$uniqueId}"
+                            );
+                        }
+
+                        $header = $existingHeader;
+                    } else {
+                        $header = SwiftBeHeader::create([
+                            'boe_no'      => $boeNo,
+                            'boe_date'    => $boeDate,
+                            'site_id'     => $siteId,
                             'request_id'  => $requestId,
                             'unique_id'   => $uniqueId,
                             'be_count'    => $beCount,
                             'status'      => 'PROCESSED',
                             'raw_payload' => $be,
-                        ]
-                    );
+                        ]);
+                    }
 
-                    $items = $be['beItem'] ?? $be['items'] ?? $be['itemDetails'] ?? [
-                        [
-                            'itemNo'      => 1,
-                            'invoiceSrNo' => '1',
-                            'cthNo'       => $mast['cthNo'] ?? $mast['cth'] ?? null,
-                        ],
-                    ];
+                    if (array_key_exists('beItem', $be)) {
+                        $items = $be['beItem'];
+                    } elseif (array_key_exists('items', $be)) {
+                        $items = $be['items'];
+                    } elseif (array_key_exists('itemDetails', $be)) {
+                        $items = $be['itemDetails'];
+                    } else {
+                        $items = [
+                            [
+                                'itemNo'      => 1,
+                                'invoiceSrNo' => '1',
+                                'cthNo'       => $mast['cthNo'] ?? $mast['cth'] ?? null,
+                            ],
+                        ];
+                    }
+
+                    if (!is_array($items) || count($items) === 0) {
+                        throw new \RuntimeException("Validation failed: beItem array cannot be empty for BOE {$boeNo}");
+                    }
+
+                    $seenItemKeys = [];
 
                     foreach ($items as $itemData) {
                         if (!is_array($itemData)) {
-                            continue;
+                            throw new \RuntimeException("Validation failed: invalid item entry for BOE {$boeNo}");
                         }
-                        $itemNo = (int) ($itemData['itemNo'] ?? $itemData['itemNumber'] ?? 1);
-                        $invSr = (string) ($itemData['invoiceSrNo'] ?? $itemData['invoiceSrNumber'] ?? '1');
+
+                        $rawItemNo = $itemData['itemNo'] ?? $itemData['itemNumber'] ?? null;
+                        $rawInvSr = $itemData['invoiceSrNo'] ?? $itemData['invoiceSrNumber'] ?? null;
+
+                        $itemNoStr = is_scalar($rawItemNo) ? trim((string) $rawItemNo) : '';
+                        if ($itemNoStr === '' || !ctype_digit($itemNoStr) || (int) $itemNoStr <= 0) {
+                            throw new \RuntimeException("Validation failed: invalid or missing itemNo for BOE {$boeNo}");
+                        }
+                        $itemNo = (int) $itemNoStr;
+
+                        $invSrStr = is_scalar($rawInvSr) ? trim((string) $rawInvSr) : '';
+                        $invSrClean = preg_replace('/[^A-Za-z0-9]/', '', $invSrStr);
+                        if ($invSrStr === '' || $invSrClean === '') {
+                            throw new \RuntimeException("Validation failed: invalid or missing invoiceSrNo for BOE {$boeNo}");
+                        }
+                        $invSr = $invSrStr;
+
+                        $itemKey = "{$itemNo}::{$invSrClean}";
+                        if (isset($seenItemKeys[$itemKey])) {
+                            throw new \RuntimeException("Validation failed: duplicate itemNo {$itemNo} and invoiceSrNo {$invSr} in BOE {$boeNo}");
+                        }
+                        $seenItemKeys[$itemKey] = true;
+
                         $cth = $itemData['cthNo'] ?? $itemData['cthCode'] ?? $itemData['cth'] ?? null;
 
-                        $item = SwiftBeItem::updateOrCreate(
+                        $item = SwiftBeItem::firstOrCreate(
                             [
-                                'boe_no'        => $boeNo,
-                                'boe_date'      => $boeDate,
-                                'site_id'       => $siteId,
+                                'be_header_id'  => $header->id,
                                 'item_no'       => $itemNo,
                                 'invoice_sr_no' => $invSr,
                             ],
                             [
-                                'be_header_id' => $header->id,
-                                'cth_no'       => $cth,
+                                'boe_no'   => $boeNo,
+                                'boe_date' => $boeDate,
+                                'site_id'  => $siteId,
+                                'cth_no'   => $cth,
                             ]
                         );
 
                         $arn = $limsService->generateArnForItem($item);
 
-                        $generatedArns[] = [
-                            'arn'       => $arn,
-                            'uniqueId'  => $uniqueId ?? '',
-                            'boeNo'     => $boeNo,
-                            'boeDate'   => date('Y-m-d', strtotime($boeDate)),
-                            'invoiceNo' => $invSr,
-                            'itemNo'    => $itemNo,
-                            'siteId'    => $siteId,
-                            'cthNo'     => $cth ?? '',
-                        ];
+                        if ($item->status !== 'ARN_PUSHED') {
+                            $beGeneratedArns[$arn] = [
+                                'arn'       => $arn,
+                                'uniqueId'  => $header->unique_id ?? $uniqueId ?? '',
+                                'boeNo'     => $boeNo,
+                                'boeDate'   => date('Y-m-d', strtotime($boeDate)),
+                                'invoiceNo' => $invSr,
+                                'itemNo'    => $itemNo,
+                                'siteId'    => $siteId,
+                                'cthNo'     => $cth ?? '',
+                            ];
+                        }
                     }
 
                     $limsService->syncBeToLims($header);
                 });
+
+                foreach ($beGeneratedArns as $arnKey => $arnEntry) {
+                    $generatedArns[$arnKey] = $arnEntry;
+                }
 
                 $successBoes[] = $boeNo;
             } catch (Throwable $e) {
@@ -155,18 +217,20 @@ class ProcessBeIngestionJob implements ShouldQueue
             }
         }
 
-        if (!empty($generatedArns)) {
-            Log::info("ProcessBeIngestionJob: Dispatching " . count($generatedArns) . " ARNs to SWIFT", [
+        $arnPayload = array_values($generatedArns);
+
+        if (!empty($arnPayload)) {
+            Log::info("ProcessBeIngestionJob: Dispatching " . count($arnPayload) . " ARNs to SWIFT", [
                 'requestId' => $requestId,
             ]);
-            dispatch(new TransmitArnJob('arn_' . date('YmdHis'), date('Y-m-d'), $generatedArns, 'F'));
+            dispatch(new TransmitArnJob('arn_' . date('YmdHis'), date('Y-m-d'), $arnPayload, 'F'));
         }
 
         return [
             'numberOfBeRecords' => $processedCount,
             'successBoes'       => array_values(array_unique($successBoes)),
             'failureBoes'       => array_values(array_unique($failureBoes)),
-            'generatedArns'     => $generatedArns,
+            'generatedArns'     => $arnPayload,
         ];
     }
 }
