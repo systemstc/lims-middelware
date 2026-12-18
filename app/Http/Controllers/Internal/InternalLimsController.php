@@ -137,6 +137,18 @@ class InternalLimsController extends Controller
             'test_report_no'              => 'required|string',
             'release_order_date'          => 'required|date',
             'customer_name'               => 'nullable|string',
+            'customer_address'            => 'nullable|string',
+            'sample_forwarding_letter_no' => 'nullable|string',
+            'sample_forwarding_date'      => 'nullable|string',
+            'date_of_receipt_of_sample'   => 'nullable|string',
+            'buyer_name'                  => 'nullable|string',
+            'buyer_address'               => 'nullable|string',
+            'sample_description'          => 'nullable|string',
+            'lab_sample_no'               => 'nullable|string',
+            'sample_characteristics'      => 'nullable|string',
+            'date_of_performance_of_test' => 'nullable|string',
+            'ro_office_code_name'         => 'nullable|string',
+            'document_type'               => 'nullable|string',
             'test_parameters'             => 'required|array', // [{testParameterName: "...", testParameterValue: "..."}]
             'document_base64'             => 'nullable|string',
         ]);
@@ -177,20 +189,31 @@ class InternalLimsController extends Controller
 
         $item->update(['status' => 'NOC_ISSUED']);
 
-        // Queue RLO dispatch to SWIFT
+        // Queue RLO dispatch to SWIFT (matching ICEGATE releaseOrderTextilePush DTO)
         $payload = [[
             'arn'                      => $rlo->arn,
             'icesUniqueId'             => $rlo->ices_unique_id ?? '',
-            'pgaCode'                  => 'TC',
-            'customSite'               => $rlo->custom_site,
-            'boeNo'                    => $rlo->boe_no,
+            'boeNo'                    => (int) $rlo->boe_no,
             'boeDate'                  => $rlo->boe_date ? $rlo->boe_date->format('Y-m-d') : '',
-            'invoiceSrNumber'          => $rlo->invoice_sr_number,
+            'pgaCode'                  => 'TXCOM',
+            'customSite'               => $rlo->custom_site,
+            'invoiceSrNumber'          => (string) $rlo->invoice_sr_number,
             'itemNumber'               => (string) $rlo->item_number,
             'testReportNo'             => $rlo->test_report_no,
             'releaseOrderDate'         => $rlo->release_order_date ? $rlo->release_order_date->format('Y-m-d') : '',
-            'customerName'             => $rlo->customer_name ?? '',
-            'documentType'             => 'NOC test report',
+            'customerName'             => $rlo->customer_name ?: 'Customs Importer',
+            'customerAddress'          => $validated['customer_address'] ?? 'India',
+            'sampleForwardingLetterNo' => $validated['sample_forwarding_letter_no'] ?? $rlo->test_report_no,
+            'sampleForwardingDate'     => $validated['sample_forwarding_date'] ?? date('Y-m-d'),
+            'dateOfReceiptOfSample'    => $validated['date_of_receipt_of_sample'] ?? date('Y-m-d'),
+            'buyerName'                => $validated['buyer_name'] ?? ($rlo->customer_name ?: 'Customs Importer'),
+            'buyerAddress'             => $validated['buyer_address'] ?? ($validated['customer_address'] ?? 'India'),
+            'sampleDescription'        => $validated['sample_description'] ?? 'Textile Sample',
+            'labSampleNo'              => $validated['lab_sample_no'] ?? $rlo->test_report_no,
+            'sampleCharacterristics'   => $validated['sample_characteristics'] ?? 'Textile Fabric / Yarn',
+            'dateOfPerfermanceOfTest'  => $validated['date_of_performance_of_test'] ?? date('d M Y'),
+            'roOfficeCodeName'         => $validated['ro_office_code_name'] ?? 'AO000061',
+            'documentType'             => $validated['document_type'] ?? 'Final NOC',
             'document'                 => $validated['document_base64'] ?? null,
             'testParameters'           => $rlo->test_parameters,
         ]];

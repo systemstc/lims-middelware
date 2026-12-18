@@ -13,17 +13,19 @@ class SwiftTokenService
      * API 2.1: Token Generation API
      * Obtains or retrieves cached OAuth2 Bearer token for authenticating calls to SWIFT.
      */
-    public function getValidBearerToken(): string
+    public function getValidBearerToken(string $scope = 'swift'): string
     {
-        $cacheKey = 'swift_bearer_token_' . config('swift.outbound.username');
+        $cacheKey = "swift_bearer_token_{$scope}_" . config('swift.outbound.username');
 
-        return Cache::remember($cacheKey, 3300, function () {
+        return Cache::remember($cacheKey, 3300, function () use ($scope) {
             $tokenUrl  = config('swift.endpoints.token');
             $username  = config('swift.outbound.username');
             $password  = config('swift.outbound.password');
-            $basicAuth = config('swift.outbound.basic_auth');
+            $basicAuth = $scope === 'filing'
+                ? config('swift.outbound.filing_basic_auth')
+                : config('swift.outbound.basic_auth');
 
-            Log::info("Requesting new Bearer Token from SWIFT WSO2 Token API for user: {$username}");
+            Log::info("Requesting new Bearer Token ({$scope}) from SWIFT WSO2 Token API for user: {$username}");
 
             $request = Http::withoutVerifying()
                 ->asForm()
@@ -60,9 +62,9 @@ class SwiftTokenService
     /**
      * Clear cached token in case of 401 Unauthorized response from SWIFT.
      */
-    public function invalidateToken(): void
+    public function invalidateToken(string $scope = 'swift'): void
     {
-        $cacheKey = 'swift_bearer_token_' . config('swift.outbound.username');
+        $cacheKey = "swift_bearer_token_{$scope}_" . config('swift.outbound.username');
         Cache::forget($cacheKey);
     }
 }

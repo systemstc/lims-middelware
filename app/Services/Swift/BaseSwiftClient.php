@@ -21,8 +21,11 @@ abstract class BaseSwiftClient
      */
     protected function postJson(string $url, array $payload): Response
     {
-        $token = $this->tokenService->getValidBearerToken();
-        $clientId = config('swift.outbound.client_id');
+        $scope = str_contains($url, '/filing/') ? 'filing' : 'swift';
+        $token = $this->tokenService->getValidBearerToken($scope);
+        $clientId = $scope === 'filing'
+            ? config('swift.outbound.filing_client_id', 'TXCOM')
+            : config('swift.outbound.client_id');
         $timeout = config('swift.outbound.timeout', 30);
         $retryTimes = config('swift.outbound.retry.times', 3);
         $retrySleep = config('swift.outbound.retry.sleep', 1000);
@@ -43,11 +46,11 @@ abstract class BaseSwiftClient
         // If token expired on SWIFT side (401), refresh and retry once.
         if ($response->status() === 401) {
             Log::warning(
-                'Received 401 Unauthorized from SWIFT. Invalidating cached token and retrying once.'
+                "Received 401 Unauthorized from SWIFT ({$scope}). Invalidating cached token and retrying once."
             );
 
-            $this->tokenService->invalidateToken();
-            $newToken = $this->tokenService->getValidBearerToken();
+            $this->tokenService->invalidateToken($scope);
+            $newToken = $this->tokenService->getValidBearerToken($scope);
 
             $response = Http::withoutVerifying()
                 ->acceptJson()
