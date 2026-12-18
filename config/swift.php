@@ -16,7 +16,7 @@ return [
     | Mandatory validation for requests sent by ICEGATE/SWIFT to our endpoints.
     */
     'inbound' => [
-        'bearer_token' => env('SWIFT_INBOUND_BEARER_TOKEN', 'swift_pga_secure_inbound_token_2026'),
+        'bearer_token' => env('SWIFT_INBOUND_BEARER_TOKEN', ''),
         'client_id'    => env('SWIFT_INBOUND_CLIENT_ID', 'TXCOM'),
         'ip_whitelist' => array_filter(explode(',', env('SWIFT_INBOUND_IP_WHITELIST', ''))),
     ],
@@ -27,12 +27,12 @@ return [
     |--------------------------------------------------------------------------
     */
     'outbound' => [
-        'client_id'         => env('SWIFT_OUTBOUND_CLIENT_ID', '752721e-123b-1726-sbv5-244n8c8991b'),
+        'client_id'         => env('SWIFT_OUTBOUND_CLIENT_ID', ''),
         'filing_client_id'  => env('SWIFT_FILING_CLIENT_ID', 'TXCOM'),
-        'username'          => env('SWIFT_OUTBOUND_USERNAME', 'tc_user'),
-        'password'          => env('SWIFT_OUTBOUND_PASSWORD', 'LQ1xKg3gI!'),
-        'basic_auth'        => env('SWIFT_OUTBOUND_BASIC_AUTH', 'Basic MHg5cmdmNmZoVHg2bWR0S2hIQ1BuT3RxMWE0YTpHbkh4RFFweWdoY0U2cGZTTG1JQTVZTFZRT2th'),
-        'filing_basic_auth' => env('SWIFT_FILING_BASIC_AUTH', 'Basic VWxhYWpjczREU3FfbWVKRmdSYnlIdVNOQ2NVYTo3TGVsMWNwdGEzYjM5MUlGYkJ6cVV4YTh1U2dh'),
+        'username'          => env('SWIFT_OUTBOUND_USERNAME', ''),
+        'password'          => env('SWIFT_OUTBOUND_PASSWORD', ''),
+        'basic_auth'        => env('SWIFT_OUTBOUND_BASIC_AUTH', ''),
+        'filing_basic_auth' => env('SWIFT_FILING_BASIC_AUTH', ''),
         'timeout'    => (int) env('SWIFT_HTTP_TIMEOUT', 30),
         'retry'      => [
             'times' => (int) env('SWIFT_HTTP_RETRY_TIMES', 3),
