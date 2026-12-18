@@ -10,6 +10,8 @@ use App\Models\SwiftPayment;
 use App\Models\SwiftInvoice;
 use App\Jobs\TransmitArnJob;
 use App\Jobs\TransmitRloJob;
+use App\Services\Swift\SwiftBeClient;
+use App\Services\Swift\SwiftDocClient;
 use App\Services\Swift\SwiftQueryClient;
 use App\Services\Swift\SwiftPaymentClient;
 use App\Services\Swift\SwiftInvoiceClient;
@@ -291,6 +293,116 @@ class InternalLimsController extends Controller
             $validated['transaction_id'],
             $validated['document_base64']
         );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS UI: BE Reconciliation (API 2.3).
+     */
+    public function reconcileBe(Request $request, SwiftBeClient $beClient): JsonResponse
+    {
+        $validated = $request->validate([
+            'request_id'        => 'required|string',
+            'transmission_date' => 'required|date',
+        ]);
+
+        $response = $beClient->reconcileBe($validated['request_id'], $validated['transmission_date']);
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS UI: Push Missing BE Numbers (API 2.4).
+     */
+    public function repushMissingBe(Request $request, SwiftBeClient $beClient): JsonResponse
+    {
+        $validated = $request->validate([
+            'unique_id' => 'required|string',
+            'boe_no'    => 'required|string',
+            'boe_date'  => 'required|date',
+            'site_id'   => 'required|string',
+        ]);
+
+        $response = $beClient->pushMissingBe(
+            $validated['unique_id'],
+            $validated['boe_no'],
+            $validated['boe_date'],
+            $validated['site_id']
+        );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS UI: Document Reconciliation (API 2.6).
+     */
+    public function reconcileDocuments(Request $request, SwiftDocClient $docClient): JsonResponse
+    {
+        $validated = $request->validate([
+            'request_id' => 'required|string',
+            'boe_no'     => 'required|string',
+            'boe_date'   => 'required|date',
+            'site_id'    => 'required|string',
+        ]);
+
+        $response = $docClient->reconcileDocuments(
+            $validated['request_id'],
+            $validated['boe_no'],
+            $validated['boe_date'],
+            $validated['site_id']
+        );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS UI: Push Missing Documents (API 2.7).
+     */
+    public function repushMissingDocuments(Request $request, SwiftDocClient $docClient): JsonResponse
+    {
+        $validated = $request->validate([
+            'boe_no'   => 'required|string',
+            'boe_date' => 'required|date',
+            'site_id'  => 'required|string',
+            'irns'     => 'required|array|min:1',
+        ]);
+
+        $response = $docClient->pushMissingDocuments(
+            $validated['boe_no'],
+            $validated['boe_date'],
+            $validated['site_id'],
+            $validated['irns']
+        );
+
+        return response()->json([
+            'status'         => 'success',
+            'swift_response' => $response,
+        ]);
+    }
+
+    /**
+     * Triggered by LIMS UI: Pull Payment Transaction Details (API 2.20).
+     */
+    public function pullPaymentDetails(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'arn' => 'required|string',
+        ]);
+
+        $response = $this->paymentClient->pullTransactionDetails($validated['arn']);
 
         return response()->json([
             'status'         => 'success',

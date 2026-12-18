@@ -64,7 +64,12 @@ Route::prefix('v1/internal')->group(function () {
     Route::post('/query/raise', [InternalLimsController::class, 'raiseQuery']);
     Route::post('/rlo/release-noc', [InternalLimsController::class, 'releaseNoc']);
     Route::post('/payment/request', [InternalLimsController::class, 'requestPayment']);
+    Route::post('/payment/pull', [InternalLimsController::class, 'pullPaymentDetails']);
     Route::post('/invoice/send', [InternalLimsController::class, 'sendInvoice']);
+    Route::post('/be/reconcile', [InternalLimsController::class, 'reconcileBe']);
+    Route::post('/be/repush-missing', [InternalLimsController::class, 'repushMissingBe']);
+    Route::post('/doc/reconcile', [InternalLimsController::class, 'reconcileDocuments']);
+    Route::post('/doc/repush-missing', [InternalLimsController::class, 'repushMissingDocuments']);
 });
 
 /*
