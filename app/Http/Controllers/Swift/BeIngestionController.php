@@ -51,8 +51,8 @@ class BeIngestionController extends Controller
         $actualCount = $beCount > 0 ? $beCount : $result['numberOfBeRecords'];
 
         return response()->json([
-            'statusCode'        => '200',
-            'message'           => 'Data updated successfully.',
+            'statusCode'        => '00',
+            'message'           => 'SUCCESS',
             'requestId'         => (string) $requestId,
             'numberOfBeRecords' => (int) $actualCount,
             'successBOE'        => implode(',', $result['successBoes']),

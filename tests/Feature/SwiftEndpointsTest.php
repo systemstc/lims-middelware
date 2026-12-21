@@ -102,15 +102,15 @@ class SwiftEndpointsTest extends TestCase
 
         $response->assertStatus(200)
             ->assertExactJson([
-                'statusCode'        => '200',
-                'message'           => 'Data updated successfully.',
+                'statusCode'        => '00',
+                'message'           => 'SUCCESS',
                 'requestId'         => 'Be_202501240001',
                 'numberOfBeRecords' => 1,
                 'successBOE'        => '2334453',
                 'failureBOE'        => '',
             ]);
 
-        $this->assertSame('200', $response->json('statusCode'));
+        $this->assertSame('00', $response->json('statusCode'));
         Queue::assertPushed(\App\Jobs\TransmitArnJob::class);
     }
 
@@ -515,15 +515,15 @@ class SwiftEndpointsTest extends TestCase
 
         $response->assertStatus(200)
             ->assertExactJson([
-                'statusCode'        => '200',
-                'message'           => 'Data updated successfully.',
+                'statusCode'        => '00',
+                'message'           => 'SUCCESS',
                 'requestId'         => 'REQ_PARTIAL_01',
                 'numberOfBeRecords' => 2,
                 'successBOE'        => 'BOE_OK_101',
                 'failureBOE'        => 'BOE_FAIL_102',
             ]);
 
-        $this->assertSame('200', $response->json('statusCode'));
+        $this->assertSame('00', $response->json('statusCode'));
         Queue::assertPushed(\App\Jobs\TransmitArnJob::class);
     }
 
@@ -574,7 +574,7 @@ class SwiftEndpointsTest extends TestCase
         ]);
 
         $response->assertStatus(200)->assertJson([
-            'statusCode' => '200',
+            'statusCode' => '00',
             'successBOE' => '880011',
             'failureBOE' => '',
         ]);
