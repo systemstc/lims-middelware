@@ -40,6 +40,7 @@ abstract class BaseSwiftClient
             ->withHeaders([
                 'Authorization' => "Bearer {$token}",
                 'client_id'     => $clientId,
+                'clientId'      => $clientId,
             ])
             ->post($url, $payload);
 
@@ -59,6 +60,7 @@ abstract class BaseSwiftClient
                 ->withHeaders([
                     'Authorization' => "Bearer {$newToken}",
                     'client_id'     => $clientId,
+                    'clientId'      => $clientId,
                 ])
                 ->post($url, $payload);
         }
