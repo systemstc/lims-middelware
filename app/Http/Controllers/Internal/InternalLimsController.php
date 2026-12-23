@@ -425,4 +425,24 @@ class InternalLimsController extends Controller
             'swift_response' => $response,
         ]);
     }
+
+    /**
+     * Stream a stored supporting document PDF (received via API 2.5 / 2.7) to LIMS UI.
+     */
+    public function downloadSupportingDoc(int $id)
+    {
+        $doc = \App\Models\SwiftSupportingDoc::findOrFail($id);
+        $disk = config('swift.documents.disk', 'local');
+
+        if (!\Illuminate\Support\Facades\Storage::disk($disk)->exists($doc->file_path)) {
+            return response()->json(['status' => 'error', 'message' => 'Document file not found on disk.'], 404);
+        }
+
+        $safeName = preg_replace('/[^A-Za-z0-9_\-.]/', '_', $doc->doc_name ?: $doc->irn_num) . '.pdf';
+
+        return \Illuminate\Support\Facades\Storage::disk($disk)->response($doc->file_path, $safeName, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $safeName . '"',
+        ]);
+    }
 }

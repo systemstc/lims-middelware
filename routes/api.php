@@ -70,6 +70,7 @@ Route::prefix('v1/internal')->group(function () {
     Route::post('/be/repush-missing', [InternalLimsController::class, 'repushMissingBe']);
     Route::post('/doc/reconcile', [InternalLimsController::class, 'reconcileDocuments']);
     Route::post('/doc/repush-missing', [InternalLimsController::class, 'repushMissingDocuments']);
+    Route::get('/doc/download/{id}', [InternalLimsController::class, 'downloadSupportingDoc']);
 });
 
 /*

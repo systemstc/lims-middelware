@@ -40,7 +40,7 @@ abstract class BaseSwiftClient
             ->timeout($timeout)
             ->retry($retryTimes, $retrySleep, function ($exception, $request) {
                 return $exception instanceof \Illuminate\Http\Client\ConnectionException;
-            })
+            }, false)
             ->withHeaders([
                 'Authorization' => "Bearer {$token}",
                 'client_id'     => $clientId,
@@ -55,6 +55,7 @@ abstract class BaseSwiftClient
             );
 
             $this->tokenService->invalidateToken($scope);
+            sleep(1);
             $newToken = $this->tokenService->getValidBearerToken($scope);
 
             $response = Http::withoutVerifying()
@@ -68,6 +69,8 @@ abstract class BaseSwiftClient
                 ])
                 ->post($url, $payload);
         }
+
+        $response->throw();
 
         return $response;
     }
