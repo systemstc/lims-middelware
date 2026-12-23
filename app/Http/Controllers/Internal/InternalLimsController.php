@@ -355,17 +355,25 @@ class InternalLimsController extends Controller
             'site_id'    => 'required|string',
         ]);
 
-        $response = $docClient->reconcileDocuments(
-            $validated['request_id'],
-            $validated['boe_no'],
-            $validated['boe_date'],
-            $validated['site_id']
-        );
+        try {
+            $response = $docClient->reconcileDocuments(
+                $validated['request_id'],
+                $validated['boe_no'],
+                $validated['boe_date'],
+                $validated['site_id']
+            );
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
@@ -380,17 +388,25 @@ class InternalLimsController extends Controller
             'irns'     => 'required|array|min:1',
         ]);
 
-        $response = $docClient->pushMissingDocuments(
-            $validated['boe_no'],
-            $validated['boe_date'],
-            $validated['site_id'],
-            $validated['irns']
-        );
+        try {
+            $response = $docClient->pushMissingDocuments(
+                $validated['boe_no'],
+                $validated['boe_date'],
+                $validated['site_id'],
+                $validated['irns']
+            );
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
