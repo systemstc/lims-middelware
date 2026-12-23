@@ -94,7 +94,7 @@ class InternalLimsController extends Controller
             'query_identifier'   => $queryIdentifier,
             'arn'                => $item->arn,
             'boe_no'             => $item->boe_no,
-            'boeDate'            => $item->boe_date,
+            'boe_date'           => $item->boe_date,
             'custom_site'        => $item->site_id,
             'invoice_sr_number'  => $item->invoice_sr_no,
             'cth_code'           => $item->cth_no,
@@ -108,7 +108,7 @@ class InternalLimsController extends Controller
 
         $queryPayload = [[
             'boeNo'            => (int) $item->boe_no,
-            'boeDate'          => $item->boe_date ? $item->boe_date->format('d-M-Y') : '',
+            'boeDate'          => $item->boe_date ? $item->boe_date->format('Y-m-d') : '',
             'customSite'       => $item->site_id,
             'invoiceSrNumber'  => $item->invoice_sr_no,
             'cthCode'          => $item->cth_no ?? '',
