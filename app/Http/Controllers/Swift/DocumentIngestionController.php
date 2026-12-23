@@ -18,13 +18,13 @@ class DocumentIngestionController extends Controller
     {
         Log::info("API 2.5 - Inbound Document Push received from SWIFT");
 
-        $requestId = $request->input('requestId');
+        $requestId = $request->input('requestId') ?: ('doc_' . date('YmdHis'));
         $allSuppDocs = $request->input('allSuppDoc', []);
 
-        if (empty($requestId) || empty($allSuppDocs)) {
+        if (empty($allSuppDocs)) {
             return response()->json([
                 'statusCode'    => 0,
-                'statusMessage' => 'Precondition failed: Mandatory requestId or allSuppDoc missing',
+                'statusMessage' => 'Precondition failed: Mandatory allSuppDoc missing',
             ], 412);
         }
 
@@ -33,7 +33,7 @@ class DocumentIngestionController extends Controller
 
         return response()->json([
             'statusCode'    => "1",
-            'statusMessage' => " Success ",
+            'statusMessage' => "SUCCESS",
         ], 200);
     }
 }
