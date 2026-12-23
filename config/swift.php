@@ -29,6 +29,7 @@ return [
     'outbound' => [
         'client_id'         => env('SWIFT_OUTBOUND_CLIENT_ID', ''),
         'filing_client_id'  => env('SWIFT_FILING_CLIENT_ID', 'TXCOM'),
+        'doc_client_id'     => env('SWIFT_DOC_CLIENT_ID', ''),
         'username'          => env('SWIFT_OUTBOUND_USERNAME', ''),
         'password'          => env('SWIFT_OUTBOUND_PASSWORD', ''),
         'basic_auth'        => env('SWIFT_OUTBOUND_BASIC_AUTH', ''),

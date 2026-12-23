@@ -23,9 +23,13 @@ abstract class BaseSwiftClient
     {
         $scope = str_contains($url, '/filing/') ? 'filing' : 'swift';
         $token = $this->tokenService->getValidBearerToken($scope);
-        $clientId = $scope === 'filing'
-            ? config('swift.outbound.filing_client_id', 'TXCOM')
-            : config('swift.outbound.client_id');
+        if (str_contains($url, 'suppdocs-')) {
+            $clientId = config('swift.outbound.doc_client_id') ?: config('swift.outbound.client_id');
+        } else {
+            $clientId = $scope === 'filing'
+                ? config('swift.outbound.filing_client_id', 'TXCOM')
+                : config('swift.outbound.client_id');
+        }
         $timeout = config('swift.outbound.timeout', 30);
         $retryTimes = config('swift.outbound.retry.times', 3);
         $retrySleep = config('swift.outbound.retry.sleep', 1000);
