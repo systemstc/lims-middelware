@@ -33,7 +33,7 @@ class DocumentIngestionController extends Controller
 
         return response()->json([
             'statusCode'    => "1",
-            'statusMessage' => "SUCCESS",
+            'statusMessage' => "Success",
         ], 200);
     }
 }
