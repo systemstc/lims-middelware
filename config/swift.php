@@ -77,8 +77,8 @@ return [
         // 2.19 Re-verification API / Double verification API (PayU/Aggregator)
         'payment_double_verify'=> env('SWIFT_PAYMENT_DOUBLE_VERIFY_URL', 'https://apiwso2uat.icegate.gov.in/swift/v1.0/paymentDoubleVerify'),
 
-        // 2.20 To pull transaction details
-        'payment_pull'        => env('SWIFT_PAYMENT_PULL_URL', 'https://apiwso2uat.icegate.gov.in/swift/v1.0/paymentDetailsPull'),
+        // 2.20 To pull / recheck payment transaction status
+        'payment_pull'        => env('SWIFT_PAYMENT_PULL_URL', 'https://apiwso2uat.icegate.gov.in/swift/v1.0/nocRecheckPaymentStatus'),
 
         // 2.22 Invoice Push API
         'invoice_push'        => env('SWIFT_INVOICE_PUSH_URL', 'https://apiwso2uat.icegate.gov.in/swift/v1.0/nocGstInvoiceArray'),

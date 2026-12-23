@@ -235,10 +235,25 @@ class InternalLimsController extends Controller
     public function requestPayment(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'arn'          => 'required|string',
-            'amount'       => 'required|numeric',
-            'payment_link' => 'required|url',
+            'arn'                   => 'required|string',
+            'amount'                => 'required|numeric',
+            'payment_link'          => 'required|url',
+            'boe_no'                => 'nullable|string',
+            'payment_purpose'       => 'nullable|string',
+            'application_status'    => 'nullable|string',
+            'payment_details_array' => 'nullable|array',
         ]);
+
+        $beItem = \App\Models\SwiftBeItem::where('arn', $validated['arn'])->first();
+        $boeNo = !empty($validated['boe_no']) ? (string) $validated['boe_no'] : (string) ($beItem?->boe_no ?? '');
+        $paymentPurpose = (string) ($validated['payment_purpose'] ?? 'For clearing the payment details from PGA');
+        $applicationStatus = (string) ($validated['application_status'] ?? 'Approved for the payment of Item');
+        $paymentDetailsArray = $validated['payment_details_array'] ?? [[
+            'hsnCode'            => (string) ($beItem?->cth_no ?? ''),
+            'productDescription' => (string) ($beItem?->item_description ?? 'Textile Sample Testing Fee'),
+            'noOfSample'         => '1',
+            'totalAmount'        => (string) $validated['amount'],
+        ]];
 
         SwiftPayment::updateOrCreate(
             ['arn' => $validated['arn']],
@@ -249,16 +264,28 @@ class InternalLimsController extends Controller
             ]
         );
 
-        $response = $this->paymentClient->pushPaymentDetails(
-            $validated['arn'],
-            $validated['amount'],
-            $validated['payment_link']
-        );
+        try {
+            $response = $this->paymentClient->pushPaymentDetails(
+                $validated['arn'],
+                (float) $validated['amount'],
+                $validated['payment_link'],
+                $boeNo,
+                $paymentPurpose,
+                $applicationStatus,
+                $paymentDetailsArray
+            );
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**

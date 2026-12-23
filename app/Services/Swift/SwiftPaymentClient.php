@@ -10,16 +10,48 @@ class SwiftPaymentClient extends BaseSwiftClient
      * API 2.17: Payment Details Push
      * PGA pushes lab testing fee amount and payment link to SWIFT dashboard.
      */
-    public function pushPaymentDetails(string $arn, float $amount, string $paymentLink): array
-    {
+    public function pushPaymentDetails(
+        string $arn,
+        float $amount,
+        string $paymentLink,
+        string $boeNo = '',
+        string $paymentPurpose = 'For clearing the payment details from PGA',
+        string $applicationStatus = 'Approved for the payment of Item',
+        array $paymentDetailsArray = []
+    ): array {
         $url = config('swift.endpoints.payment_details');
+        $amountStr = (string) $amount;
+
+        $items = !empty($paymentDetailsArray)
+            ? array_values(array_map(function (array $item) use ($amountStr): array {
+                return [
+                    'hsnCode'            => (string) ($item['hsnCode'] ?? $item['hsn_code'] ?? ''),
+                    'productDescription' => (string) ($item['productDescription'] ?? $item['product_description'] ?? 'Textile Sample Testing Fee'),
+                    'noOfSample'         => (string) ($item['noOfSample'] ?? $item['no_of_sample'] ?? '1'),
+                    'totalAmount'        => (string) ($item['totalAmount'] ?? $item['total_amount'] ?? $amountStr),
+                ];
+            }, $paymentDetailsArray))
+            : [[
+                'hsnCode'            => '',
+                'productDescription' => 'Textile Sample Testing Fee',
+                'noOfSample'         => '1',
+                'totalAmount'        => $amountStr,
+            ]];
+
         $payload = [
-            'arn'            => $arn,
-            'paymentDetails' => $amount,
-            'paymentLink'    => $paymentLink,
+            'boeNo'               => $boeNo,
+            'arn'                 => $arn,
+            'paymentAmount'       => $amountStr,
+            'paymentPurpose'      => $paymentPurpose,
+            'applicationStatus'   => $applicationStatus,
+            'paymentDetailsArray' => $items,
         ];
 
-        Log::info("Calling SWIFT API 2.17 (Payment Details Push) for ARN: {$arn}, Amount: {$amount}");
+        if ($paymentLink !== '') {
+            $payload['paymentLink'] = $paymentLink;
+        }
+
+        Log::info("Calling SWIFT API 2.17 (Payment Details Push) for ARN: {$arn}, BE: {$boeNo}, Amount: {$amountStr}");
         $response = $this->postJson($url, $payload);
 
         return [
