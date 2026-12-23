@@ -32,11 +32,12 @@ class ProcessDocumentIngestionJob implements ShouldQueue
         foreach ($this->allSuppDocs as $doc) {
             if (!is_array($doc)) continue;
 
-            $boeNo = (string) ($doc['boeNo'] ?? '');
-            $boeDate = $doc['boeDate'] ?? date('Y-m-d');
+            $boeNo = (string) ($doc['boeNo'] ?? $doc['beNo'] ?? '');
+            $rawDate = $doc['boeDate'] ?? $doc['beDate'] ?? date('Y-m-d');
+            $boeDate = date('Y-m-d', strtotime((string) $rawDate)) ?: date('Y-m-d');
             $irnNum = (string) ($doc['irnNum'] ?? '');
             $rawDoc = $doc['documents'] ?? null;
-            $cusSite = $doc['cusSite'] ?? config('swift.default_site_id', 'INMAA1');
+            $cusSite = $doc['cusSite'] ?? $doc['customSite'] ?? config('swift.default_site_id', 'INMAA1');
             $docType = $doc['docType'] ?? 'supporting_doc';
             $docName = $doc['docName'] ?? 'Customs Document';
 
