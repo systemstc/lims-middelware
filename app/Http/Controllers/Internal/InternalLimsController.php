@@ -337,12 +337,20 @@ class InternalLimsController extends Controller
             'transmission_date' => 'required|date',
         ]);
 
-        $response = $beClient->reconcileBe($validated['request_id'], $validated['transmission_date']);
+        try {
+            $response = $beClient->reconcileBe($validated['request_id'], $validated['transmission_date']);
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
@@ -357,17 +365,25 @@ class InternalLimsController extends Controller
             'site_id'   => 'required|string',
         ]);
 
-        $response = $beClient->pushMissingBe(
-            $validated['unique_id'],
-            $validated['boe_no'],
-            $validated['boe_date'],
-            $validated['site_id']
-        );
+        try {
+            $response = $beClient->pushMissingBe(
+                $validated['unique_id'],
+                $validated['boe_no'],
+                $validated['boe_date'],
+                $validated['site_id']
+            );
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
@@ -445,12 +461,20 @@ class InternalLimsController extends Controller
             'arn' => 'required|string',
         ]);
 
-        $response = $this->paymentClient->pullTransactionDetails($validated['arn']);
+        try {
+            $response = $this->paymentClient->pullTransactionDetails($validated['arn']);
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
