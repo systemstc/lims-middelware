@@ -17,6 +17,7 @@ use App\Services\Swift\SwiftPaymentClient;
 use App\Services\Swift\SwiftInvoiceClient;
 use App\Services\Lims\LimsIntegrationService;
 use App\Services\Storage\DocumentOffloadService;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -89,7 +90,54 @@ class InternalLimsController extends Controller
         $queryIdentifier = 'QI' . date('Ymd') . rand(1000, 9999);
         $requestId = 'qry_' . date('YmdHis');
 
-        $query = SwiftQuery::create([
+        $queryPayload = [[
+            'boeNo'            => (int) $item->boe_no,
+            'boeDate'          => $item->boe_date ? $item->boe_date->format('Y-m-d') : '',
+            'customSite'       => $item->site_id,
+            'invoiceSrNumber'  => $item->invoice_sr_no,
+            'cthCode'          => $item->cth_no ?? '',
+            'itemNumber'       => $item->item_no,
+            'arn'              => $item->arn,
+            'queryDescription' => $validated['query_description'],
+            'queryIdentifier'  => $queryIdentifier,
+            'officerId'        => $validated['officer_id'],
+            'officerName'      => $validated['officer_name'],
+        ]];
+
+        try {
+            $response = $this->queryClient->pushQueries($requestId, date('Y-m-d'), $queryPayload);
+        } catch (RequestException $e) {
+            $swiftBody = $e->response?->json() ?? $e->response?->body();
+            $errorMsg = data_get($swiftBody, 'errors.0')
+                ?? data_get($swiftBody, 'message')
+                ?? 'SWIFT Query Push failed';
+
+            Log::error('SWIFT Query Push failed', [
+                'request_id' => $requestId,
+                'payload'    => $queryPayload,
+                'status'     => $e->response?->status(),
+                'response'   => $swiftBody,
+            ]);
+
+            return response()->json([
+                'status'         => 'error',
+                'message'        => $errorMsg,
+                'swift_response' => $swiftBody,
+            ], $e->response?->status() ?: 502);
+        } catch (\Throwable $e) {
+            Log::error('SWIFT Query Push error', [
+                'request_id' => $requestId,
+                'payload'    => $queryPayload,
+                'error'      => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'status'  => 'error',
+                'message' => 'Unable to reach SWIFT Query Push service: ' . $e->getMessage(),
+            ], 502);
+        }
+
+        SwiftQuery::create([
             'request_id'         => $requestId,
             'query_identifier'   => $queryIdentifier,
             'arn'                => $item->arn,
@@ -105,22 +153,6 @@ class InternalLimsController extends Controller
             'status'             => 'PENDING_REPLY',
             'pushed_to_swift_at' => now(),
         ]);
-
-        $queryPayload = [[
-            'boeNo'            => (int) $item->boe_no,
-            'boeDate'          => $item->boe_date ? $item->boe_date->format('Y-m-d') : '',
-            'customSite'       => $item->site_id,
-            'invoiceSrNumber'  => $item->invoice_sr_no,
-            'cthCode'          => $item->cth_no ?? '',
-            'itemNumber'       => $item->item_no,
-            'arn'              => $item->arn,
-            'queryDescription' => $validated['query_description'],
-            'queryIdentifier'  => $queryIdentifier,
-            'officerId'        => $validated['officer_id'],
-            'officerName'      => $validated['officer_name'],
-        ]];
-
-        $response = $this->queryClient->pushQueries($requestId, date('Y-m-d'), $queryPayload);
 
         return response()->json([
             'status'           => 'success',
