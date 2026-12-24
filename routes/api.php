@@ -40,7 +40,11 @@ Route::prefix('v1/pga')->middleware(['swift.auth', 'swift.client', 'swift.audit'
     // API 2.15: RLO re-push API
     Route::post('/rlo-repush', [RloAuditController::class, 'repushRlo']);
 
-    // API 2.18: Payment Callback API
+    // API 2.17: GST Detail API (SWIFT -> PGA)
+    Route::post('/payment-gst-details', [PaymentCallbackController::class, 'handleGstDetails']);
+
+    // API 2.18: Payment Verification API (SWIFT -> PGA) & Legacy Callback
+    Route::post('/payment-verify', [PaymentCallbackController::class, 'verifyPayment']);
     Route::post('/payment-callback', [PaymentCallbackController::class, 'handleCallback']);
 
     // API 2.21: Payment transaction ledger (EOD)

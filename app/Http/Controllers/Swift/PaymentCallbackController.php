@@ -72,4 +72,162 @@ class PaymentCallbackController extends Controller
             'transactionId' => $txnId,
         ], 200);
     }
+
+    /**
+     * API 2.17: GST Detail API (SWIFT -> PGA)
+     * SWIFT pushes importer GST details and receives a PayU payment link and uniqueTransactionId.
+     */
+    public function handleGstDetails(Request $request): JsonResponse
+    {
+        $arn = trim((string) ($request->input('arn') ?? ''));
+        $boeNo = trim((string) ($request->input('beNo') ?? $request->input('boeNo') ?? ''));
+        $gstNumber = trim((string) ($request->input('gstNumber') ?? ''));
+        $gstHolderName = trim((string) ($request->input('gstHolderName') ?? ''));
+        $gstHolderAddress = trim((string) ($request->input('gstHolderAddress') ?? ''));
+
+        if ($arn === '' || $boeNo === '') {
+            return response()->json([
+                'statusCode'    => 0,
+                'statusMessage' => 'Precondition Failed: Mandatory arn or beNo/boeNo missing',
+            ], 412);
+        }
+
+        Log::info("API 2.17 - Inbound GST Details received from SWIFT for ARN: {$arn}, BE: {$boeNo}");
+
+        $existingPayment = SwiftPayment::where('arn', $arn)->first();
+        $amount = (float) ($existingPayment?->amount ?? 0);
+
+        $limsBase = rtrim((string) config('services.lims.base_url', 'https://uat.tclims.in'), '/');
+        $limsSecret = (string) config('services.lims.secret', 'tc_lims_secret_key_2026');
+
+        $paymentLink = null;
+        $uniqueTransactionId = null;
+
+        try {
+            $limsResponse = \Illuminate\Support\Facades\Http::withoutVerifying()
+                ->acceptJson()
+                ->timeout(15)
+                ->withHeaders(['X-LIMS-KEY' => $limsSecret])
+                ->post("{$limsBase}/api/v1/swift/payment/initiate-gst", [
+                    'arn'                => $arn,
+                    'boe_no'             => $boeNo,
+                    'amount'             => $amount,
+                    'gst_number'         => $gstNumber,
+                    'gst_holder_name'    => $gstHolderName,
+                    'gst_holder_address' => $gstHolderAddress,
+                ]);
+
+            if ($limsResponse->successful()) {
+                $data = $limsResponse->json();
+                $paymentLink = $data['paymentlink'] ?? null;
+                $uniqueTransactionId = $data['uniqueTransactionId'] ?? null;
+                if (isset($data['amount'])) {
+                    $amount = (float) $data['amount'];
+                }
+            } else {
+                Log::warning("LIMS initiate-gst returned {$limsResponse->status()}: " . $limsResponse->body());
+            }
+        } catch (\Throwable $e) {
+            Log::error("LIMS initiate-gst call failed: " . $e->getMessage());
+        }
+
+        if (empty($uniqueTransactionId)) {
+            $uniqueTransactionId = 'TXN' . date('YmdHis') . random_int(100, 999);
+        }
+        if (empty($paymentLink)) {
+            $paymentLink = rtrim($limsBase, '/') . '/payment/link/' . $uniqueTransactionId;
+        }
+
+        SwiftPayment::updateOrCreate(
+            ['arn' => $arn],
+            [
+                'boe_no'                => $boeNo,
+                'amount'                => $amount,
+                'payment_link'          => $paymentLink,
+                'unique_transaction_id' => $uniqueTransactionId,
+                'transaction_id'        => $uniqueTransactionId,
+                'gst_number'            => $gstNumber,
+                'gst_holder_name'       => $gstHolderName,
+                'gst_holder_address'    => $gstHolderAddress,
+                'payment_status'        => 'PENDING',
+                'raw_callback_payload'  => $request->all(),
+            ]
+        );
+
+        return response()->json([
+            'paymentlink'         => $paymentLink,
+            'arn'                 => $arn,
+            'acknowledgement'     => 'Payment initiated successfully',
+            'boeNo'               => $boeNo,
+            'uniqueTransactionId' => $uniqueTransactionId,
+        ], 200);
+    }
+
+    /**
+     * API 2.18: Payment Verification API (SWIFT -> PGA)
+     * SWIFT sends uniqueTransactionId, boeNo, and arn to check payment status.
+     */
+    public function verifyPayment(Request $request): JsonResponse
+    {
+        $arn = trim((string) ($request->input('arn') ?? ''));
+        $boeNo = trim((string) ($request->input('boeNo') ?? $request->input('beNo') ?? ''));
+        $uniqueTransactionId = trim((string) ($request->input('uniqueTransactionId') ?? ''));
+
+        if ($arn === '' || $uniqueTransactionId === '') {
+            return response()->json([
+                'statusCode'    => 0,
+                'statusMessage' => 'Precondition Failed: Mandatory arn or uniqueTransactionId missing',
+            ], 412);
+        }
+
+        Log::info("API 2.18 - Inbound Payment Verification request for ARN: {$arn}, Txn: {$uniqueTransactionId}");
+
+        $payment = SwiftPayment::where('unique_transaction_id', $uniqueTransactionId)
+            ->orWhere('arn', $arn)
+            ->first();
+
+        $status = strtoupper((string) ($payment?->payment_status ?? 'PENDING'));
+        if ($status === 'INITIATED') {
+            $status = 'PENDING';
+        }
+
+        // Query LIMS for live PayU status
+        try {
+            $limsBase = rtrim((string) config('services.lims.base_url', 'https://uat.tclims.in'), '/');
+            $limsSecret = (string) config('services.lims.secret', 'tc_lims_secret_key_2026');
+
+            $limsResponse = \Illuminate\Support\Facades\Http::withoutVerifying()
+                ->acceptJson()
+                ->timeout(15)
+                ->withHeaders(['X-LIMS-KEY' => $limsSecret])
+                ->post("{$limsBase}/api/v1/swift/payment/verify", [
+                    'arn'                   => $arn,
+                    'boe_no'                => $boeNo,
+                    'unique_transaction_id' => $uniqueTransactionId,
+                ]);
+
+            if ($limsResponse->successful()) {
+                $limsStatus = strtoupper((string) ($limsResponse->json('paymentTransactionStatus') ?? ''));
+                if (in_array($limsStatus, ['SUCCESS', 'FAILED', 'PENDING'], true)) {
+                    $status = $limsStatus;
+                }
+            }
+        } catch (\Throwable $e) {
+            Log::warning("LIMS payment/verify fallback to local status: " . $e->getMessage());
+        }
+
+        if ($payment) {
+            $payment->update([
+                'payment_status'    => $status,
+                'payment_date_time' => $status === 'SUCCESS' ? ($payment->payment_date_time ?? now()) : $payment->payment_date_time,
+            ]);
+        }
+
+        return response()->json([
+            'arn'                      => $arn,
+            'boeNo'                    => $boeNo ?: ($payment?->boe_no ?? ''),
+            'uniqueTransactionId'      => $uniqueTransactionId,
+            'paymentTransactionStatus' => $status,
+        ], 200);
+    }
 }

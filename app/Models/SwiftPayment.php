@@ -10,8 +10,13 @@ class SwiftPayment extends Model
 
     protected $fillable = [
         'arn',
+        'boe_no',
         'amount',
         'payment_link',
+        'unique_transaction_id',
+        'gst_number',
+        'gst_holder_name',
+        'gst_holder_address',
         'transaction_id',
         'payment_ref_no',
         'bank_ref_no',

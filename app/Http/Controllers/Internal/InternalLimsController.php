@@ -262,45 +262,73 @@ class InternalLimsController extends Controller
     }
 
     /**
-     * Triggered by LIMS: Push payment amount and payment link to SWIFT dashboard (API 2.17).
+     * Triggered by LIMS: Push payment details to SWIFT dashboard (API 2.16).
+     * Payment link is generated later when SWIFT calls API 2.17 (GST Detail API).
      */
     public function requestPayment(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'arn'                   => 'required|string',
-            'amount'                => 'required|numeric',
-            'payment_link'          => 'required|url',
+            'amount'                => 'required|numeric|min:0.01',
             'boe_no'                => 'nullable|string',
             'payment_purpose'       => 'nullable|string',
             'application_status'    => 'nullable|string',
+            'product_description'   => 'nullable|string',
+            'no_of_sample'          => 'nullable|string',
+            'hsn_code'              => 'nullable|string',
             'payment_details_array' => 'nullable|array',
         ]);
 
-        $beItem = \App\Models\SwiftBeItem::where('arn', $validated['arn'])->first();
-        $boeNo = !empty($validated['boe_no']) ? (string) $validated['boe_no'] : (string) ($beItem?->boe_no ?? '');
+        $cleanArn = trim($validated['arn']);
+        $amountStr = number_format((float) $validated['amount'], 2, '.', '');
+        $beItem = \App\Models\SwiftBeItem::with('header')->where('arn', $cleanArn)->first();
+        $boeNo = !empty($validated['boe_no']) ? trim((string) $validated['boe_no']) : (string) ($beItem?->boe_no ?? '');
         $paymentPurpose = (string) ($validated['payment_purpose'] ?? 'For clearing the payment details from PGA');
         $applicationStatus = (string) ($validated['application_status'] ?? 'Approved for the payment of Item');
+
+        // Extract real item description & HSN/CTH from BE raw_payload if available
+        $beItemDesc = '';
+        $beRawCth = '';
+        $rawItems = $beItem?->header?->raw_payload['beItem'] ?? [];
+        if (is_array($rawItems)) {
+            foreach ($rawItems as $rawItem) {
+                if ((string) ($rawItem['itemNo'] ?? '') === (string) ($beItem?->item_no ?? '')
+                    && (string) ($rawItem['invoiceSrNo'] ?? '') === (string) ($beItem?->invoice_sr_no ?? '')) {
+                    $beItemDesc = trim((string) (($rawItem['itemDesc1'] ?? '') . ' ' . ($rawItem['itemDesc2'] ?? '')));
+                    $beRawCth = (string) ($rawItem['cth'] ?? $rawItem['cthNo'] ?? '');
+                    break;
+                }
+            }
+        }
+
+        $hsnCode = !empty($validated['hsn_code'])
+            ? (string) $validated['hsn_code']
+            : (string) ($beItem?->cth_no ?: $beRawCth);
+        $productDescription = !empty($validated['product_description'])
+            ? (string) $validated['product_description']
+            : $beItemDesc;
+        $noOfSample = (string) ($validated['no_of_sample'] ?? '1');
+
         $paymentDetailsArray = $validated['payment_details_array'] ?? [[
-            'hsnCode'            => (string) ($beItem?->cth_no ?? ''),
-            'productDescription' => (string) ($beItem?->item_description ?? 'Textile Sample Testing Fee'),
-            'noOfSample'         => '1',
-            'totalAmount'        => (string) $validated['amount'],
+            'hsnCode'            => $hsnCode,
+            'productDescription' => $productDescription,
+            'noOfSample'         => $noOfSample,
+            'totalAmount'        => $amountStr,
         ]];
 
         SwiftPayment::updateOrCreate(
-            ['arn' => $validated['arn']],
+            ['arn' => $cleanArn],
             [
-                'amount'         => $validated['amount'],
-                'payment_link'   => $validated['payment_link'],
+                'boe_no'         => $boeNo ?: null,
+                'amount'         => (float) $validated['amount'],
                 'payment_status' => 'INITIATED',
             ]
         );
 
         try {
             $response = $this->paymentClient->pushPaymentDetails(
-                $validated['arn'],
+                $cleanArn,
                 (float) $validated['amount'],
-                $validated['payment_link'],
                 $boeNo,
                 $paymentPurpose,
                 $applicationStatus,
@@ -321,25 +349,35 @@ class InternalLimsController extends Controller
     }
 
     /**
-     * Triggered by LIMS: Push invoice PDF to SWIFT (API 2.22).
+     * Triggered by LIMS: Push uploaded GST invoice PDF to SWIFT (API 2.19 nocGstInvoiceArray).
      */
     public function sendInvoice(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'arn'             => 'required|string',
-            'transaction_id'  => 'required|string',
-            'document_base64' => 'required|string',
-            'invoice_no'      => 'nullable|string',
+            'arn'                        => 'required|string',
+            'transaction_id'             => 'required|string',
+            'document_base64'            => 'required|string',
+            'boe_no'                     => 'nullable|string',
+            'payment_transaction_status' => 'nullable|string',
+            'invoice_no'                 => 'nullable|string',
         ]);
+
+        $cleanArn = trim($validated['arn']);
+        $payment = SwiftPayment::where('arn', $cleanArn)->first();
+        $beItem = \App\Models\SwiftBeItem::where('arn', $cleanArn)->first();
+        $boeNo = !empty($validated['boe_no'])
+            ? trim((string) $validated['boe_no'])
+            : (string) ($payment?->boe_no ?? $beItem?->boe_no ?? '');
+        $paymentStatus = (string) ($validated['payment_transaction_status'] ?? 'Success');
 
         $stored = $this->storageService->storeBase64Document(
             $validated['document_base64'],
-            'INV_' . $validated['arn'],
+            'INV_' . $cleanArn,
             'fee_invoice'
         );
 
         SwiftInvoice::create([
-            'arn'            => $validated['arn'],
+            'arn'            => $cleanArn,
             'transaction_id' => $validated['transaction_id'],
             'invoice_no'     => $validated['invoice_no'] ?? null,
             'document_path'  => $stored['file_path'],
@@ -347,16 +385,26 @@ class InternalLimsController extends Controller
             'pushed_at'      => now(),
         ]);
 
-        $response = $this->invoiceClient->pushInvoice(
-            $validated['arn'],
-            $validated['transaction_id'],
-            $validated['document_base64']
-        );
+        try {
+            $response = $this->invoiceClient->pushInvoice(
+                $cleanArn,
+                $validated['transaction_id'],
+                $validated['document_base64'],
+                $boeNo,
+                $paymentStatus
+            );
 
-        return response()->json([
-            'status'         => 'success',
-            'swift_response' => $response,
-        ]);
+            return response()->json([
+                'status'         => 'success',
+                'swift_response' => $response,
+            ]);
+        } catch (\Illuminate\Http\Client\RequestException $e) {
+            return response()->json([
+                'status'       => 'error',
+                'swift_status' => $e->response?->status(),
+                'swift_body'   => $e->response?->json() ?? $e->response?->body(),
+            ], $e->response?->status() ?: 502);
+        }
     }
 
     /**
