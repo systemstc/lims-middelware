@@ -94,7 +94,7 @@ class PaymentCallbackController extends Controller
 
         Log::info("API 2.17 - Inbound GST Details received from SWIFT for ARN: {$arn}, BE: {$boeNo}");
 
-        $existingPayment = SwiftPayment::where('arn', $arn)->first();
+        $existingPayment = SwiftPayment::where('arn', $arn)->orderByDesc('id')->first();
         $amount = (float) ($existingPayment?->amount ?? 0);
 
         $limsBase = rtrim((string) config('services.lims.base_url', 'https://uat.tclims.in'), '/');
@@ -131,28 +131,51 @@ class PaymentCallbackController extends Controller
             Log::error("LIMS initiate-gst call failed: " . $e->getMessage());
         }
 
-        if (empty($uniqueTransactionId)) {
-            $uniqueTransactionId = 'TXN' . date('YmdHis') . random_int(100, 999);
-        }
-        if (empty($paymentLink)) {
-            $paymentLink = rtrim($limsBase, '/') . '/payment/link/' . $uniqueTransactionId;
+        // Idempotent reuse if LIMS was unreachable and an active PENDING link already exists
+        if (empty($uniqueTransactionId) && $existingPayment && $existingPayment->payment_status === 'PENDING' && !empty($existingPayment->unique_transaction_id) && !empty($existingPayment->payment_link)) {
+            $uniqueTransactionId = $existingPayment->unique_transaction_id;
+            $paymentLink = $existingPayment->payment_link;
         }
 
-        SwiftPayment::updateOrCreate(
-            ['arn' => $arn],
-            [
-                'boe_no'                => $boeNo,
-                'amount'                => $amount,
-                'payment_link'          => $paymentLink,
-                'unique_transaction_id' => $uniqueTransactionId,
-                'transaction_id'        => $uniqueTransactionId,
-                'gst_number'            => $gstNumber,
-                'gst_holder_name'       => $gstHolderName,
-                'gst_holder_address'    => $gstHolderAddress,
-                'payment_status'        => 'PENDING',
-                'raw_callback_payload'  => $request->all(),
-            ]
-        );
+        $attributes = [
+            'arn'                  => $arn,
+            'boe_no'               => $boeNo,
+            'amount'               => $amount,
+            'gst_number'           => $gstNumber,
+            'gst_holder_name'      => $gstHolderName,
+            'gst_holder_address'   => $gstHolderAddress,
+            'payment_status'       => 'PENDING',
+            'raw_callback_payload' => $request->all(),
+        ];
+
+        // Preserve failed attempt history: update by unique_transaction_id (or create new row per attempt)
+        if (!empty($uniqueTransactionId)) {
+            SwiftPayment::updateOrCreate(
+                ['unique_transaction_id' => $uniqueTransactionId],
+                array_merge($attributes, [
+                    'payment_link'   => $paymentLink ?: (rtrim($limsBase, '/') . '/payment/link/' . $uniqueTransactionId),
+                    'transaction_id' => $uniqueTransactionId,
+                ])
+            );
+        } else {
+            for ($attempt = 0; $attempt < 5; $attempt++) {
+                $uniqueTransactionId = 'TXN' . date('YmdHis') . strtoupper(bin2hex(random_bytes(4)));
+                $resolvedLink = $paymentLink ?: (rtrim($limsBase, '/') . '/payment/link/' . $uniqueTransactionId);
+                try {
+                    SwiftPayment::create(array_merge($attributes, [
+                        'unique_transaction_id' => $uniqueTransactionId,
+                        'transaction_id'        => $uniqueTransactionId,
+                        'payment_link'          => $resolvedLink,
+                    ]));
+                    $paymentLink = $resolvedLink;
+                    break;
+                } catch (\Illuminate\Database\QueryException $e) {
+                    if ($e->getCode() !== '23000' || $attempt === 4) {
+                        throw $e;
+                    }
+                }
+            }
+        }
 
         return response()->json([
             'paymentlink'         => $paymentLink,
