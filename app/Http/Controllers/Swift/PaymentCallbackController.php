@@ -205,9 +205,8 @@ class PaymentCallbackController extends Controller
 
         Log::info("API 2.18 - Inbound Payment Verification request for ARN: {$arn}, Txn: {$uniqueTransactionId}");
 
-        $payment = SwiftPayment::where('unique_transaction_id', $uniqueTransactionId)
-            ->orWhere('arn', $arn)
-            ->first();
+        $payment = SwiftPayment::where('unique_transaction_id', $uniqueTransactionId)->first()
+            ?? SwiftPayment::where('arn', $arn)->orderByDesc('id')->first();
 
         $status = strtoupper((string) ($payment?->payment_status ?? 'PENDING'));
         if ($status === 'INITIATED') {
@@ -246,11 +245,17 @@ class PaymentCallbackController extends Controller
             ]);
         }
 
+        $swiftStatus = match ($status) {
+            'SUCCESS' => 'Success',
+            'FAILED'  => 'Failure',
+            default   => 'Pending',
+        };
+
         return response()->json([
             'arn'                      => $arn,
             'boeNo'                    => $boeNo ?: ($payment?->boe_no ?? ''),
             'uniqueTransactionId'      => $uniqueTransactionId,
-            'paymentTransactionStatus' => $status,
+            'paymentTransactionStatus' => $swiftStatus,
         ], 200);
     }
 }
