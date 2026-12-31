@@ -16,7 +16,10 @@ class SwiftPaymentClient extends BaseSwiftClient
         string $boeNo = '',
         string $paymentPurpose = 'For clearing the payment details from PGA',
         string $applicationStatus = 'Approved for the payment of Item',
-        array $paymentDetailsArray = []
+        array $paymentDetailsArray = [],
+        ?float $baseAmount = null,
+        ?float $gstAmount = null,
+        string $region = ''
     ): array {
         $url = config('swift.endpoints.payment_details');
         $cleanArn = trim($arn);
@@ -51,7 +54,18 @@ class SwiftPaymentClient extends BaseSwiftClient
             'paymentDetailsArray' => $items,
         ];
 
-        Log::info("Calling SWIFT API 2.16 (Payment Details Push) for ARN: {$cleanArn}, BE: {$boeNo}, Amount: {$amountStr}");
+        if ($baseAmount !== null && $gstAmount !== null) {
+            if (abs(($baseAmount + $gstAmount) - $amount) >= 0.01) {
+                throw new \InvalidArgumentException('paymentAmount must equal baseAmount + gstAmount.');
+            }
+            $payload['baseAmount'] = number_format($baseAmount, 2, '.', '');
+            $payload['gstAmount']  = number_format($gstAmount, 2, '.', '');
+        }
+        if (trim($region) !== '') {
+            $payload['region'] = strtoupper(trim($region));
+        }
+
+        Log::info("Calling SWIFT API 2.16 (Payment Details Push) for ARN: {$cleanArn}, BE: {$boeNo}, Amount: {$amountStr}, Region: " . ($payload['region'] ?? 'N/A'));
         $response = $this->postJson($url, $payload);
 
         return [

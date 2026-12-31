@@ -47,6 +47,9 @@ Route::prefix('v1/pga')->middleware(['swift.auth', 'swift.client', 'swift.audit'
     Route::post('/payment-verify', [PaymentCallbackController::class, 'verifyPayment']);
     Route::post('/payment-callback', [PaymentCallbackController::class, 'handleCallback']);
 
+    // PayGov (NDML SurePay) Transaction Details Push (SWIFT -> PGA)
+    Route::post('/paygov-transaction', [PaymentCallbackController::class, 'handlePayGovTransaction']);
+
     // API 2.21: Payment transaction ledger (EOD)
     Route::post('/payment-ledger', [PaymentLedgerController::class, 'ingestLedger']);
 

@@ -258,4 +258,101 @@ class PaymentCallbackController extends Controller
             'paymentTransactionStatus' => $swiftStatus,
         ], 200);
     }
+
+    /**
+     * PayGov (NDML SurePay) Transaction Details Push (SWIFT -> PGA, Section 4.4 & 5).
+     * Idempotent on messageId; returns {"status":"RECEIVED","messageId":"..."}.
+     */
+    public function handlePayGovTransaction(Request $request): JsonResponse
+    {
+        $messageId = trim((string) ($request->input('messageId') ?? ''));
+        $arn = trim((string) ($request->input('arn') ?? ''));
+        $boeNo = trim((string) ($request->input('boeNo') ?? ''));
+        $iec = trim((string) ($request->input('iec') ?? ''));
+        $region = strtoupper(trim((string) ($request->input('region') ?? '')));
+        $pushedOn = $request->input('pushedOn');
+        $tx = $request->input('transaction', []);
+
+        $orderId = trim((string) ($tx['orderId'] ?? ''));
+        $paymentStatus = strtoupper(trim((string) ($tx['paymentStatus'] ?? '')));
+
+        if ($messageId === '' || $arn === '' || $orderId === '' || !in_array($paymentStatus, ['SUCCESS', 'FAILED'], true)) {
+            return response()->json([
+                'statusCode'    => 0,
+                'statusMessage' => 'Precondition Failed: Mandatory messageId, arn, transaction.orderId, or valid paymentStatus missing',
+            ], 412);
+        }
+
+        // Idempotent deduplication: repeated deliveries must not create duplicates
+        if (SwiftPayment::where('message_id', $messageId)->exists()) {
+            return response()->json([
+                'status'    => 'RECEIVED',
+                'messageId' => $messageId,
+            ], 200);
+        }
+
+        Log::info("PayGov Transaction Push received for ARN: {$arn}, OrderId: {$orderId}, Status: {$paymentStatus}, MessageId: {$messageId}");
+
+        $surePayTxnId = trim((string) ($tx['surePayTxnId'] ?? ''));
+        $bankRefNo = trim((string) ($tx['bankRefNo'] ?? ''));
+        $paymentMode = trim((string) ($tx['paymentMode'] ?? ''));
+        $currencyCode = trim((string) ($tx['currencyCode'] ?? 'INR')) ?: 'INR';
+        $baseAmount = isset($tx['baseAmount']) ? (float) $tx['baseAmount'] : null;
+        $gstAmount = isset($tx['gstAmount']) ? (float) $tx['gstAmount'] : null;
+        $totalAmount = (float) ($tx['totalAmount'] ?? 0);
+        $paymentDate = !empty($tx['paymentDate']) ? date('Y-m-d H:i:s', strtotime((string) $tx['paymentDate'])) : null;
+        $pushedAt = !empty($pushedOn) ? date('Y-m-d H:i:s', strtotime((string) $pushedOn)) : now();
+
+        $uniqueTxnRef = $surePayTxnId ?: $orderId;
+
+        $payment = SwiftPayment::updateOrCreate(
+            ['order_id' => $orderId],
+            [
+                'arn'                   => $arn,
+                'boe_no'                => $boeNo ?: null,
+                'amount'                => $totalAmount,
+                'base_amount'           => $baseAmount,
+                'gst_amount'            => $gstAmount,
+                'region'                => $region ?: null,
+                'iec'                   => $iec ?: null,
+                'message_id'            => $messageId,
+                'sure_pay_txn_id'       => $surePayTxnId ?: null,
+                'unique_transaction_id' => $uniqueTxnRef,
+                'transaction_id'        => $uniqueTxnRef,
+                'bank_ref_no'           => $bankRefNo ?: null,
+                'payment_mode'          => $paymentMode ?: null,
+                'currency_code'         => $currencyCode,
+                'payment_status'        => $paymentStatus,
+                'payment_date_time'     => $paymentDate,
+                'pushed_on'             => $pushedAt,
+                'raw_callback_payload'  => $request->all(),
+            ]
+        );
+
+        // Notify LIMS about PayGov outcome
+        try {
+            $limsBase = rtrim((string) config('services.lims.base_url', 'https://uat.tclims.in'), '/');
+            $limsSecret = (string) config('services.lims.secret', 'tc_lims_secret_key_2026');
+
+            \Illuminate\Support\Facades\Http::withoutVerifying()
+                ->acceptJson()
+                ->timeout(8)
+                ->withHeaders(['X-LIMS-KEY' => $limsSecret])
+                ->post("{$limsBase}/api/v1/swift/payment/paygov-callback", [
+                    'arn'             => $arn,
+                    'boe_no'          => $boeNo,
+                    'order_id'        => $orderId,
+                    'sure_pay_txn_id' => $surePayTxnId,
+                    'payment_status'  => $paymentStatus,
+                    'total_amount'    => $totalAmount,
+                ]);
+        } catch (\Throwable $e) {
+            Log::warning("LIMS paygov-callback notification failed: " . $e->getMessage());
+        }
+
+        return response()->json([
+            'status'    => 'RECEIVED',
+            'messageId' => $messageId,
+        ], 200);
+    }
 }

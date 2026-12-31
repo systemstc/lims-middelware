@@ -270,6 +270,9 @@ class InternalLimsController extends Controller
         $validated = $request->validate([
             'arn'                   => 'required|string',
             'amount'                => 'required|numeric|min:0.01',
+            'base_amount'           => 'nullable|numeric|min:0',
+            'gst_amount'            => 'nullable|numeric|min:0',
+            'region'                => 'nullable|string|max:60',
             'boe_no'                => 'nullable|string',
             'payment_purpose'       => 'nullable|string',
             'application_status'    => 'nullable|string',
@@ -316,11 +319,18 @@ class InternalLimsController extends Controller
             'totalAmount'        => $amountStr,
         ]];
 
+        $baseAmount = isset($validated['base_amount']) ? (float) $validated['base_amount'] : null;
+        $gstAmount = isset($validated['gst_amount']) ? (float) $validated['gst_amount'] : null;
+        $region = strtoupper(trim((string) ($validated['region'] ?? '')));
+
         SwiftPayment::updateOrCreate(
             ['arn' => $cleanArn],
             [
                 'boe_no'         => $boeNo ?: null,
                 'amount'         => (float) $validated['amount'],
+                'base_amount'    => $baseAmount,
+                'gst_amount'     => $gstAmount,
+                'region'         => $region ?: null,
                 'payment_status' => 'INITIATED',
             ]
         );
@@ -332,7 +342,10 @@ class InternalLimsController extends Controller
                 $boeNo,
                 $paymentPurpose,
                 $applicationStatus,
-                $paymentDetailsArray
+                $paymentDetailsArray,
+                $baseAmount,
+                $gstAmount,
+                $region
             );
 
             return response()->json([
@@ -571,7 +584,9 @@ class InternalLimsController extends Controller
 
         $safeName = preg_replace('/[^A-Za-z0-9_\-.]/', '_', $doc->doc_name ?: $doc->irn_num) . '.pdf';
 
-        return \Illuminate\Support\Facades\Storage::disk($disk)->response($doc->file_path, $safeName, [
+        $content = \Illuminate\Support\Facades\Storage::disk($disk)->get($doc->file_path);
+
+        return response($content, 200, [
             'Content-Type'        => 'application/pdf',
             'Content-Disposition' => 'inline; filename="' . $safeName . '"',
         ]);
